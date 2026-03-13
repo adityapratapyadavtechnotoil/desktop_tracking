@@ -159,3 +159,13 @@ async function init() {
 }
 
 init();
+
+async function displayVersion() {
+    const version = await window.electronAPI.getAppVersion();
+    const versionEl = document.getElementById('app-version');
+    if (versionEl) {
+        versionEl.innerText = `TrackDesk v${version}`;
+    }
+}
+
+displayVersion();

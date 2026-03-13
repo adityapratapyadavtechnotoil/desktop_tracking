@@ -8,11 +8,18 @@ const loginBtn = document.getElementById('login-btn');
 const errorMessage = document.getElementById('error-message');
 
 // Load saved credentials
-window.addEventListener('DOMContentLoaded', () => {
+window.addEventListener('DOMContentLoaded', async () => {
     const savedEmail = localStorage.getItem('remembered_email');
     if (savedEmail) {
         emailInput.value = savedEmail;
         rememberMeCheckbox.checked = true;
+    }
+
+    // Display version
+    const version = await window.electronAPI.getAppVersion();
+    const versionEl = document.getElementById('app-version');
+    if (versionEl) {
+        versionEl.innerText = `v${version}`;
     }
 });
 

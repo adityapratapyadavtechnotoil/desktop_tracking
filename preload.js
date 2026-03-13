@@ -15,5 +15,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onMonitoringState: (callback) => ipcRenderer.on('monitoring-state', (_event, value) => callback(value)),
     onMonitoringStateAuto: (callback) => ipcRenderer.on('monitoring-state-auto', (_event, value) => callback(value)),
     openExternal: (url) => ipcRenderer.send('open-external', url),
-    minimizeApp: () => ipcRenderer.send('minimize-app')
+    minimizeApp: () => ipcRenderer.send('minimize-app'),
+    getAppVersion: () => ipcRenderer.invoke('get-app-version')
 });

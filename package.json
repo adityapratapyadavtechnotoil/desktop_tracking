@@ -1,12 +1,13 @@
 {
   "name": "electron-screenshot-uploader",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Automatically captures and uploads screenshots to Cloudinary",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "test": "echo \"Error: no test specified\" && exit 1",
     "build": "electron-builder",
+    "prebuild": "npm version patch --no-git-tag-version",
     "dist": "electron-builder --win",
     "dist:mac": "electron-builder --mac",
     "dist:all": "electron-builder -wm"

@@ -469,3 +469,7 @@ ipcMain.handle('get-session-stats', () => {
         currentTime: now
     };
 });
+
+ipcMain.handle('get-app-version', () => {
+    return app.getVersion();
+});
