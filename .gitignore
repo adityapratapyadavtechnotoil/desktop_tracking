@@ -14,7 +14,7 @@ jspm_packages/
 
 # Build and distribution directories
 dist/
-build/
+
 out/
 Release/
 *.exe

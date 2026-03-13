@@ -1,6 +1,6 @@
 {
   "name": "electron-screenshot-uploader",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Automatically captures and uploads screenshots to Cloudinary",
   "main": "main.js",
   "scripts": {
@@ -56,7 +56,7 @@
       "artifactName": "${productName} ${version}.exe",
       "requestExecutionLevel": "admin"
     },
-    "npmRebuild": true,
+    "npmRebuild": false,
     "files": [
       "**/*",
       "!dist",
