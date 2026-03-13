@@ -1,0 +1,161 @@
+const startBtn = document.getElementById('start-btn');
+const breakBtn = document.getElementById('break-btn');
+const meetingBtn = document.getElementById('meeting-btn');
+const breakModal = document.getElementById('break-modal');
+const modalResumeBtn = document.getElementById('modal-resume-btn');
+const resumeBtn = document.getElementById('resume-btn');
+const stopBtn = document.getElementById('stop-btn');
+const logoutBtn = document.getElementById('logout-btn');
+const minimizeBtn = document.getElementById('minimize-btn');
+
+const statusText = document.getElementById('status-text');
+const statusBadge = document.getElementById('status-badge');
+const sessionContainer = document.getElementById('session-container');
+const lastUploadTime = document.getElementById('last-upload-time');
+
+const sessionTimer = document.getElementById('session-timer');
+const breakTimer = document.getElementById('break-timer');
+const meetingTimer = document.getElementById('meeting-timer');
+
+const idleControls = document.getElementById('idle-controls');
+const activeControls = document.getElementById('active-controls');
+const breakControls = document.getElementById('break-controls');
+
+const userName = document.getElementById('user-name');
+const userEmail = document.getElementById('user-email');
+const avatarCircle = document.getElementById('avatar-circle');
+
+const controller = window.MonitoringController;
+
+// UI Update Logic based on state
+function updateStateUI(state) {
+    // Reset control visibility
+    idleControls.classList.add('hidden');
+    activeControls.classList.add('hidden');
+    breakControls.classList.add('hidden');
+
+    // Reset badge classes
+    sessionContainer.classList.remove('active', 'break', 'in-meeting');
+
+    switch (state) {
+        case 'IDLE':
+            statusText.innerText = 'Idle';
+            idleControls.classList.remove('hidden');
+            break;
+        case 'ACTIVE':
+            statusText.innerText = 'Monitoring Active';
+            sessionContainer.classList.add('active');
+            activeControls.classList.remove('hidden');
+            break;
+        case 'ON_BREAK':
+            statusText.innerText = 'On Break';
+            sessionContainer.classList.add('break');
+            breakControls.classList.remove('hidden');
+            break;
+        case 'IN_MEETING':
+            statusText.innerText = 'In Meeting';
+            sessionContainer.classList.add('in-meeting');
+            breakControls.classList.remove('hidden');
+            break;
+    }
+}
+
+// Controller Initialization
+controller.init({
+    onStateChange: (state) => {
+        updateStateUI(state);
+    },
+    onTimerUpdate: (data) => {
+        if (sessionTimer) sessionTimer.innerText = data.sessionTime;
+        if (breakTimer) breakTimer.innerText = data.breakTime;
+        if (meetingTimer) meetingTimer.innerText = data.meetingTime;
+    }
+});
+
+// Event Listeners for Buttons
+if (startBtn) startBtn.addEventListener('click', () => controller.start());
+if (breakBtn) breakBtn.addEventListener('click', () => controller.break());
+if (meetingBtn) meetingBtn.addEventListener('click', () => controller.meeting());
+if (resumeBtn) resumeBtn.addEventListener('click', () => controller.resume());
+if (stopBtn) stopBtn.addEventListener('click', () => controller.stop());
+
+if (logoutBtn) {
+    logoutBtn.addEventListener('click', () => {
+        if (controller.state !== 'IDLE') {
+            alert("Please stop monitoring before logging out.");
+            return;
+        }
+        if (confirm("Are you sure you want to logout?")) {
+            window.electronAPI.logout();
+        }
+    });
+}
+
+const viewLogsBtn = document.getElementById('view-logs-btn');
+if (viewLogsBtn) {
+    viewLogsBtn.addEventListener('click', () => {
+        window.electronAPI.openLogs();
+    });
+}
+
+if (minimizeBtn) {
+    minimizeBtn.addEventListener('click', () => {
+        window.electronAPI.minimizeApp();
+    });
+}
+
+// Real-time updates from Backend (Success/Error logs)
+window.electronAPI.onStatusUpdate((data) => {
+    // No-op - Last upload section removed
+});
+
+// Sync state if it changes from Tray
+window.electronAPI.onMonitoringState((isRunning) => {
+    if (!isRunning && controller.state !== 'IDLE') {
+        controller.stop();
+    } else if (isRunning && controller.state === 'IDLE') {
+        controller.state = 'ACTIVE';
+        controller.startSessionTimer();
+        updateStateUI('ACTIVE');
+    }
+});
+
+// Auto-break handling (e.g., 2 minutes idle)
+window.electronAPI.onMonitoringStateAuto((autoState) => {
+    if (autoState === 'ON_BREAK' && controller.state === 'ACTIVE') {
+        controller.break();
+        if (breakModal) breakModal.classList.add('active');
+    }
+});
+
+if (modalResumeBtn) {
+    modalResumeBtn.addEventListener('click', () => {
+        controller.resume();
+        if (breakModal) breakModal.classList.remove('active');
+    });
+}
+
+// Initial state check
+async function init() {
+    const user = await window.electronAPI.getCurrentUser();
+    if (user) {
+        if (userName) userName.innerText = `${user.firstName} ${user.lastName}`;
+        if (userEmail) userEmail.innerText = user.email;
+        if (avatarCircle && user.firstName) {
+            avatarCircle.innerText = user.firstName.charAt(0).toUpperCase();
+        }
+        // Store assigned projects for the stop-modal
+        controller.assignedProjects = user.assignedProjects || [];
+    }
+
+    const isRunning = await window.electronAPI.getMonitoringState();
+    if (isRunning) {
+        controller.state = 'ACTIVE';
+        await controller.syncSession();
+        updateStateUI('ACTIVE');
+    } else {
+        updateStateUI('IDLE');
+    }
+}
+
+init();

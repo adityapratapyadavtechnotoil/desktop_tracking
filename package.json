@@ -1,0 +1,88 @@
+{
+  "name": "electron-screenshot-uploader",
+  "version": "1.0.0",
+  "description": "Automatically captures and uploads screenshots to Cloudinary",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "build": "electron-builder",
+    "dist": "electron-builder --win",
+    "dist:mac": "electron-builder --mac",
+    "dist:all": "electron-builder -wm"
+  },
+  "build": {
+    "appId": "com.electron.trackdesk",
+    "productName": "TrackDesk",
+    "icon": "renderer/icon.png",
+    "asar": true,
+    "asarUnpack": [
+      "**/node_modules/screenshot-desktop/**",
+      "**/node_modules/uiohook-napi/**",
+      "**/node_modules/active-win/**"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        "portable",
+        "nsis"
+      ],
+      "verifyUpdateCodeSignature": false,
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "ScreenshotUploader",
+      "artifactName": "${productName} Setup ${version}.${ext}"
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.utilities",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.inherit.plist"
+    },
+    "portable": {
+      "artifactName": "${productName} ${version}.exe",
+      "requestExecutionLevel": "admin"
+    },
+    "npmRebuild": true,
+    "files": [
+      "**/*",
+      "!dist",
+      "!build-output",
+      "!build-output-portable",
+      "!logs.txt"
+    ]
+  },
+  "keywords": [
+    "electron",
+    "screenshot",
+    "cloudinary",
+    "cron"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "active-win": "^9.0.0",
+    "cloudinary": "^2.0.0",
+    "electron-log": "^5.0.0",
+    "express": "^5.2.1",
+    "fs-extra": "^11.2.0",
+    "screenshot-desktop": "^1.15.0",
+    "uiohook-napi": "^1.5.4"
+  },
+  "devDependencies": {
+    "electron": "^29.0.0",
+    "electron-builder": "^26.8.1"
+  }
+}
