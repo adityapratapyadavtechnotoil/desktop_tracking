@@ -1,19 +1,19 @@
 {
   "name": "electron-screenshot-uploader",
-  "version": "1.0.3",
+  "version": "1.0.5",
   "description": "Automatically captures and uploads screenshots to Cloudinary",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "test": "echo \"Error: no test specified\" && exit 1",
-    "build": "electron-builder",
-    "prebuild": "npm version patch --no-git-tag-version",
-    "dist": "electron-builder --win",
-    "dist:mac": "electron-builder --mac",
-    "dist:mac:arm64": "electron-builder --mac --arm64",
-    "dist:mac:x64": "electron-builder --mac --x64",
-    "dist:mac:universal": "electron-builder --mac --universal",
-    "dist:all": "electron-builder -wm"
+    "version:patch": "npm version patch --no-git-tag-version",
+    "build": "npm run version:patch && electron-builder",
+    "dist": "npm run version:patch && electron-builder --win",
+    "dist:mac": "npm run version:patch && electron-builder --mac",
+    "dist:mac:arm64": "npm run version:patch && electron-builder --mac --arm64",
+    "dist:mac:x64": "npm run version:patch && electron-builder --mac --x64",
+    "dist:mac:universal": "npm run version:patch && electron-builder --mac --universal",
+    "dist:all": "npm run version:patch && electron-builder -wm"
   },
   "build": {
     "appId": "com.electron.trackdesk",
