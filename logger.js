@@ -12,9 +12,21 @@ function getLogFile() {
     }
 }
 
-function writeLog(message) {
+function writeLog(level, message) {
     const timestamp = new Date().toISOString();
-    const formattedMessage = `[${timestamp}] ${message}\n`;
+    let logMessage = message;
+
+    if (message instanceof Error) {
+        logMessage = `${message.message}\n${message.stack}`;
+    } else if (typeof message === 'object') {
+        try {
+            logMessage = JSON.stringify(message);
+        } catch (e) {
+            logMessage = '[Unserializable Object]';
+        }
+    }
+
+    const formattedMessage = `[${timestamp}] ${level}: ${logMessage}\n`;
     console.log(formattedMessage.trim());
     try {
         const logFile = getLogFile();
@@ -25,8 +37,8 @@ function writeLog(message) {
 }
 
 module.exports = {
-    info: (msg) => writeLog(`INFO: ${msg}`),
-    error: (msg) => writeLog(`ERROR: ${msg}`),
-    warn: (msg) => writeLog(`WARN: ${msg}`),
+    info: (msg) => writeLog('INFO', msg),
+    error: (msg) => writeLog('ERROR', msg),
+    warn: (msg) => writeLog('WARN', msg),
     getLogFilePath: () => getLogFile()
 };

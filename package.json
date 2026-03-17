@@ -1,6 +1,6 @@
 {
   "name": "electron-screenshot-uploader",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Automatically captures and uploads screenshots to Cloudinary",
   "main": "main.js",
   "scripts": {
@@ -10,6 +10,9 @@
     "prebuild": "npm version patch --no-git-tag-version",
     "dist": "electron-builder --win",
     "dist:mac": "electron-builder --mac",
+    "dist:mac:arm64": "electron-builder --mac --arm64",
+    "dist:mac:x64": "electron-builder --mac --x64",
+    "dist:mac:universal": "electron-builder --mac --universal",
     "dist:all": "electron-builder -wm"
   },
   "build": {
@@ -18,9 +21,10 @@
     "icon": "renderer/icon.png",
     "asar": true,
     "asarUnpack": [
-      "**/node_modules/screenshot-desktop/**",
-      "**/node_modules/uiohook-napi/**",
-      "**/node_modules/active-win/**"
+      "**/node_modules/screenshot-desktop/**/*",
+      "**/node_modules/uiohook-napi/**/*",
+      "**/node_modules/active-win/**/*",
+      "**/node_modules/active-win-win32/**/*"
     ],
     "directories": {
       "output": "dist"
@@ -53,8 +57,7 @@
       "entitlementsInherit": "build/entitlements.mac.inherit.plist"
     },
     "portable": {
-      "artifactName": "${productName} ${version}.exe",
-      "requestExecutionLevel": "admin"
+      "artifactName": "${productName} ${version}.exe"
     },
     "npmRebuild": false,
     "files": [

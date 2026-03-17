@@ -21,12 +21,25 @@ const browsers = [
 
 async function trackActiveApp() {
     try {
-        const { activeWindow } = await import('active-win');
+        let activeWindowModule;
+        try {
+            activeWindowModule = await import('active-win');
+        } catch (importErr) {
+            const errorMsg = importErr.message || '';
+            if (errorMsg.includes('Module did not self-register') || errorMsg.includes('was compiled against a different Node.js version')) {
+                logger.error(`CRITICAL: 'active-win' native module failed to load. This is usually due to an architecture mismatch (e.g., trying to run Intel x64 binaries on Apple Silicon arm64). Please rebuild the app on the target macOS machine using 'npm install' and 'npm run dist:mac' to ensure native modules match the OS architecture.`);
+            } else {
+                logger.error('Failed to import active-win:', importErr);
+            }
+            return null;
+        }
+
+        const { activeWindow } = activeWindowModule;
         const result = await activeWindow();
 
         if (result) {
-            const appName = result.owner.name;
-            const currentTitle = result.title;
+            const appName = result.owner ? result.owner.name : 'Unknown';
+            const currentTitle = result.title || 'Unknown';
 
             const now = Date.now();
 
@@ -43,7 +56,7 @@ async function trackActiveApp() {
             return lastCapturedData;
         }
     } catch (err) {
-        logger.error(`Error tracking active app: ${err.message}`);
+        logger.error(`Error tracking active app: ${err.message}`, err);
     }
     return null;
 }
