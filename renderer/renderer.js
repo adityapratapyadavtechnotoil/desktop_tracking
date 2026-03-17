@@ -57,6 +57,11 @@ function updateStateUI(state) {
             sessionContainer.classList.add('in-meeting');
             breakControls.classList.remove('hidden');
             break;
+        case 'AUTO_BREAK':
+            statusText.innerText = 'Auto Break (Idle)';
+            sessionContainer.classList.add('break'); // Reuse break styling
+            breakControls.classList.remove('hidden');
+            break;
     }
 }
 
@@ -69,6 +74,10 @@ controller.init({
         if (sessionTimer) sessionTimer.innerText = data.sessionTime;
         if (breakTimer) breakTimer.innerText = data.breakTime;
         if (meetingTimer) meetingTimer.innerText = data.meetingTime;
+
+        // Optionally show auto-break time in UI if element exists
+        const autoBreakTimer = document.getElementById('auto-break-timer');
+        if (autoBreakTimer) autoBreakTimer.innerText = data.autoBreakTime;
     }
 });
 
@@ -123,8 +132,14 @@ window.electronAPI.onMonitoringState((isRunning) => {
 // Auto-break handling (e.g., 2 minutes idle)
 window.electronAPI.onMonitoringStateAuto((autoState) => {
     if (autoState === 'ON_BREAK' && controller.state === 'ACTIVE') {
-        controller.break();
+        controller.break('auto_break');
         if (breakModal) breakModal.classList.add('active');
+    }
+});
+
+window.electronAPI.onMidnightAutoStop(() => {
+    if (controller.state !== 'IDLE') {
+        controller.stop();
     }
 });
 

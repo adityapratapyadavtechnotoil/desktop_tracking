@@ -1,8 +1,8 @@
 const logger = require('../logger');
 
-let activeApp = null;
-let windowTitle = null;
 let lastCapturedData = null;
+let eventData = null; // Store data from Swift observer
+
 
 const browsers = [
     'Google Chrome',
@@ -38,14 +38,12 @@ async function trackActiveApp() {
         const result = await activeWindow();
 
         if (result) {
-            const appName = result.owner ? result.owner.name : 'Unknown';
+            const appName = eventData ? eventData.app : (result.owner ? result.owner.name : 'Unknown');
             const currentTitle = result.title || 'Unknown';
 
             const now = Date.now();
 
             // Update local state
-            activeApp = appName;
-            windowTitle = currentTitle;
             lastCapturedData = {
                 app: appName,
                 windowTitle: currentTitle,
@@ -61,11 +59,24 @@ async function trackActiveApp() {
     return null;
 }
 
+function setEventData(data) {
+    if (data && data.app) {
+        eventData = data;
+        // Also update lastCapturedData immediately so analytics are current
+        if (lastCapturedData) {
+            lastCapturedData.app = data.app;
+            lastCapturedData.isBrowser = browsers.includes(data.app);
+        }
+    }
+}
+
+
 function getActiveAppData() {
     return lastCapturedData;
 }
 
 module.exports = {
     trackActiveApp,
-    getActiveAppData
+    getActiveAppData,
+    setEventData
 };

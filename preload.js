@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('electronAPI', {
     startMonitoring: () => ipcRenderer.invoke('start-monitoring'),
     startMeeting: () => ipcRenderer.invoke('start-meeting'),
-    pauseMonitoring: () => ipcRenderer.invoke('pause-monitoring'),
+    pauseMonitoring: (type) => ipcRenderer.invoke('pause-monitoring', type),
     stopMonitoring: (projectData) => ipcRenderer.invoke('stop-monitoring', projectData),
     getMonitoringState: () => ipcRenderer.invoke('get-monitoring-state'),
     getSessionStats: () => ipcRenderer.invoke('get-session-stats'),
@@ -16,5 +16,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onMonitoringStateAuto: (callback) => ipcRenderer.on('monitoring-state-auto', (_event, value) => callback(value)),
     openExternal: (url) => ipcRenderer.send('open-external', url),
     minimizeApp: () => ipcRenderer.send('minimize-app'),
-    getAppVersion: () => ipcRenderer.invoke('get-app-version')
+    getAppVersion: () => ipcRenderer.invoke('get-app-version'),
+    onMidnightAutoStop: (callback) => ipcRenderer.on('midnight-auto-stop', (_event) => callback())
 });

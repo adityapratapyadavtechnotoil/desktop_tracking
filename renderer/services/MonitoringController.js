@@ -2,7 +2,8 @@ const MonitoringState = {
     IDLE: "IDLE",
     ACTIVE: "ACTIVE",
     ON_BREAK: "ON_BREAK",
-    IN_MEETING: "IN_MEETING"
+    IN_MEETING: "IN_MEETING",
+    AUTO_BREAK: "AUTO_BREAK"
 };
 
 class MonitoringController {
@@ -10,6 +11,7 @@ class MonitoringController {
         this.state = MonitoringState.IDLE;
         this.sessionSeconds = 0;
         this.breakSeconds = 0;
+        this.autoBreakSeconds = 0;
         this.meetingSeconds = 0;
         this.assignedProjects = [];
 
@@ -44,13 +46,13 @@ class MonitoringController {
         }
     }
 
-    async break() {
+    async break(type = 'break') {
         if (this.state !== MonitoringState.ACTIVE) return;
 
         try {
-            await window.electronAPI.pauseMonitoring();
-            this.state = MonitoringState.ON_BREAK;
-            this.startBreakTimer();
+            await window.electronAPI.pauseMonitoring(type);
+            this.state = (type === 'auto_break' ? MonitoringState.AUTO_BREAK : MonitoringState.ON_BREAK);
+            this.startBreakTimer(null, 0, this.state); // null start time will use now, but we backdate in main.js
             this.notifyUI();
         } catch (error) {
             console.error("Failed to go on break:", error);
@@ -71,7 +73,7 @@ class MonitoringController {
     }
 
     async resume() {
-        if (this.state !== MonitoringState.ON_BREAK && this.state !== MonitoringState.IN_MEETING) return;
+        if (this.state !== MonitoringState.ON_BREAK && this.state !== MonitoringState.IN_MEETING && this.state !== MonitoringState.AUTO_BREAK) return;
 
         try {
             const success = await window.electronAPI.startMonitoring();
@@ -149,19 +151,26 @@ class MonitoringController {
                 }
 
                 // Calculate break seconds
-                this.breakSeconds = stats.accumulatedBreakSeconds || 0;
+                this.breakSeconds = stats.breakSeconds || 0;
+                this.autoBreakSeconds = stats.autoBreakSeconds || 0;
+
                 if (stats.breakStartTime) {
-                    this.breakSeconds += Math.max(0, Math.floor((now - stats.breakStartTime) / 1000));
-                    this.startBreakTimer(stats.breakStartTime, stats.accumulatedBreakSeconds);
+                    const currentDuration = Math.max(0, Math.floor((now - stats.breakStartTime) / 1000));
+                    if (stats.status === 'AUTO_BREAK') {
+                        this.autoBreakSeconds += currentDuration;
+                    } else {
+                        this.breakSeconds += currentDuration;
+                    }
+                    this.startBreakTimer(stats.breakStartTime, stats.status === 'AUTO_BREAK' ? (stats.autoBreakSeconds || 0) : (stats.breakSeconds || 0), stats.status);
                 } else {
                     this.stopBreakTimer();
                 }
 
                 // Calculate meeting seconds
-                this.meetingSeconds = stats.accumulatedMeetingSeconds || 0;
+                this.meetingSeconds = stats.meetingSeconds || 0;
                 if (stats.meetingStartTime) {
                     this.meetingSeconds += Math.max(0, Math.floor((now - stats.meetingStartTime) / 1000));
-                    this.startMeetingTimer(stats.meetingStartTime, stats.accumulatedMeetingSeconds);
+                    this.startMeetingTimer(stats.meetingStartTime, stats.meetingSeconds || 0);
                 } else {
                     this.stopMeetingTimer();
                 }
@@ -187,11 +196,16 @@ class MonitoringController {
         }
     }
 
-    startBreakTimer(startTime, accumulated = 0) {
+    startBreakTimer(startTime, accumulated = 0, status = 'ON_BREAK') {
         this.stopBreakTimer();
         const start = startTime || Date.now();
         this.breakTimerInterval = setInterval(() => {
-            this.breakSeconds = accumulated + Math.floor((Date.now() - start) / 1000);
+            const current = accumulated + Math.floor((Date.now() - start) / 1000);
+            if (status === 'AUTO_BREAK') {
+                this.autoBreakSeconds = current;
+            } else {
+                this.breakSeconds = current;
+            }
             this.notifyTimerUpdate();
         }, 1000);
     }
@@ -232,6 +246,7 @@ class MonitoringController {
             this.onTimerUpdate({
                 sessionTime: this.formatTime(this.sessionSeconds),
                 breakTime: this.formatTime(this.breakSeconds),
+                autoBreakTime: this.formatTime(this.autoBreakSeconds),
                 meetingTime: this.formatTime(this.meetingSeconds),
                 state: this.state
             });

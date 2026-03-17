@@ -16,7 +16,8 @@ class ActivityTracker {
 
         this.lastMouseX = -1;
         this.lastMouseY = -1;
-        this.MOVE_THRESHOLD = 15; // 15 pixels threshold
+        this.MOVE_THRESHOLD = 5; // Reduced from 15 for better accuracy
+
 
         // Bind methods
         this.onMouseClick = this.onMouseClick.bind(this);
@@ -41,6 +42,8 @@ class ActivityTracker {
             uIOhook.on('mousedown', (e) => this.onMouseClick());
             uIOhook.on('keydown', (e) => this.onKeyPress());
             uIOhook.on('mousemove', (e) => this.onMouseMove(e));
+            uIOhook.on('wheel', (e) => this.onMouseWheel());
+
 
             logger.info('ActivityTracker: Starting uIOhook...');
             uIOhook.start();
@@ -107,6 +110,14 @@ class ActivityTracker {
         this.activityThisSecond = true;
         this.continuousIdleSeconds = 0;
     }
+
+    onMouseWheel() {
+        // Increment movements as a proxy or just mark activity
+        this.mouseMovements++;
+        this.activityThisSecond = true;
+        this.continuousIdleSeconds = 0;
+    }
+
 
     onMouseMove(e) {
         // e might be undefined or not have x/y depending on how uiohook emits it

@@ -8,32 +8,38 @@ const scheduler = require('./scheduler');
 const activityTracker = require('./services/activityTracker');
 const monitoringWorker = require('./services/monitoringWorker');
 const sessionManager = require('./services/sessionManager');
+const macPermissionGuard = require('./services/macOSPermissionGuard');
+
 
 let mainWindow;
 let tray;
 let isQuitting = false;
 let currentUser = null;
 let sessionSaveInterval = null;
+let lastMidnightStopDate = null;
 
 // Single Instance Lock
 const gotTheLock = app.requestSingleInstanceLock();
 
 if (!gotTheLock) {
+    console.log('Another instance is already running. Focusing that instance and exiting...');
     app.quit();
-} else {
-    app.on('second-instance', (event, commandLine, workingDirectory) => {
-        // Someone tried to run a second instance, we should focus our window.
-        if (mainWindow) {
-            if (mainWindow.isMinimized()) mainWindow.restore();
-            mainWindow.show();
-            mainWindow.focus();
-        }
-    });
+    return; // Stop execution of this script
 }
+
+app.on('second-instance', (event, commandLine, workingDirectory) => {
+    // Someone tried to run a second instance, we should focus our window.
+    if (mainWindow) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+    }
+});
 
 // Session Tracking
 let sessionStartTime = null;
 let accumulatedBreakSeconds = 0;
+let accumulatedAutoBreakSeconds = 0;
 let breakStartTime = null;
 let accumulatedMeetingSeconds = 0;
 let meetingStartTime = null;
@@ -47,8 +53,15 @@ function getSessionData() {
     }
 
     let totalBreakSeconds = accumulatedBreakSeconds;
+    let totalAutoBreakSeconds = accumulatedAutoBreakSeconds;
+
     if (breakStartTime) {
-        totalBreakSeconds += Math.floor((now - breakStartTime) / 1000);
+        const currentBreakDuration = Math.floor((now - breakStartTime) / 1000);
+        if (monitoringState === 'AUTO_BREAK') {
+            totalAutoBreakSeconds += currentBreakDuration;
+        } else {
+            totalBreakSeconds += currentBreakDuration;
+        }
     }
 
     let totalMeetingSeconds = accumulatedMeetingSeconds;
@@ -59,6 +72,7 @@ function getSessionData() {
     return {
         sessionSeconds,
         breakSeconds: totalBreakSeconds,
+        autoBreakSeconds: totalAutoBreakSeconds,
         meetingSeconds: totalMeetingSeconds,
         status: monitoringState
     };
@@ -101,7 +115,47 @@ function createWindow() {
     });
 
     checkAutoLogin();
+    startMacAppObserver();
 }
+
+function startMacAppObserver() {
+    if (process.platform !== 'darwin') return;
+
+    const { spawn } = require('child_process');
+    const helperPath = app.isPackaged
+        ? path.join(process.resourcesPath, 'app.asar.unpacked', 'scripts', 'macos-app-observer.swift')
+        : path.join(__dirname, 'scripts', 'macos-app-observer.swift');
+
+    try {
+        logger.info(`Starting macOS App Observer: swift ${helperPath}`);
+        const observer = spawn('swift', [helperPath]);
+
+        observer.stdout.on('data', (data) => {
+            try {
+                const message = data.toString().trim();
+                const json = JSON.parse(message);
+                activityTracker.resetContinuousIdle(); // Activity!
+                activityTracker.activityThisSecond = true;
+                require('./services/activeAppTracker').setEventData(json);
+            } catch (e) {
+                // Not JSON or partial data
+            }
+        });
+
+        observer.stderr.on('data', (data) => {
+            logger.warn(`macOS App Observer Error: ${data.toString()}`);
+        });
+
+        observer.on('close', (code) => {
+            logger.info(`macOS App Observer exited with code ${code}`);
+            // Restart if not quitting
+            if (!isQuitting) setTimeout(startMacAppObserver, 5000);
+        });
+    } catch (err) {
+        logger.error(`Failed to start macOS App Observer: ${err.message}`);
+    }
+}
+
 
 async function checkAutoLogin() {
     logger.info('Checking for auto-login session...');
@@ -110,9 +164,10 @@ async function checkAutoLogin() {
     if (saved && saved.userData) {
         currentUser = saved.userData;
         sessionStartTime = saved.sessionStartTime;
-        accumulatedBreakSeconds = saved.accumulatedBreakSeconds;
+        accumulatedBreakSeconds = saved.accumulatedBreakSeconds || 0;
+        accumulatedAutoBreakSeconds = saved.accumulatedAutoBreakSeconds || 0;
         breakStartTime = saved.breakStartTime;
-        accumulatedMeetingSeconds = saved.accumulatedMeetingSeconds;
+        accumulatedMeetingSeconds = saved.accumulatedMeetingSeconds || 0;
         meetingStartTime = saved.meetingStartTime;
         monitoringState = saved.monitoringState;
 
@@ -213,10 +268,19 @@ function createTray() {
     }
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+    // Audit permissions on macOS
+    if (process.platform === 'darwin') {
+        await macPermissionGuard.auditPermissions();
+    }
+
     createWindow();
     createTray();
     logger.info('App is ready.');
+
+
+    // Midnight Auto-Stop Check (Every minute)
+    setInterval(checkMidnightAutoStop, 60000);
 });
 
 app.on('window-all-closed', () => {
@@ -244,10 +308,16 @@ ipcMain.handle('start-monitoring', () => {
     if (monitoringState === 'IDLE') {
         sessionStartTime = Date.now();
         accumulatedBreakSeconds = 0;
+        accumulatedAutoBreakSeconds = 0;
     }
 
-    if (monitoringState === 'ON_BREAK' && breakStartTime) {
-        accumulatedBreakSeconds += Math.floor((Date.now() - breakStartTime) / 1000);
+    if (breakStartTime) {
+        const breakDuration = Math.floor((Date.now() - breakStartTime) / 1000);
+        if (monitoringState === 'AUTO_BREAK') {
+            accumulatedAutoBreakSeconds += breakDuration;
+        } else {
+            accumulatedBreakSeconds += breakDuration;
+        }
         breakStartTime = null;
     }
 
@@ -261,6 +331,7 @@ ipcMain.handle('start-monitoring', () => {
     const currentState = {
         sessionStartTime,
         accumulatedBreakSeconds,
+        accumulatedAutoBreakSeconds,
         breakStartTime,
         accumulatedMeetingSeconds,
         meetingStartTime,
@@ -280,22 +351,8 @@ ipcMain.handle('start-monitoring', () => {
     return true;
 });
 
-// Handle auto-break triggered by scheduler
-ipcMain.on('monitoring-state-auto', (event, state) => {
-    if (state === 'ON_BREAK') {
-        monitoringState = 'ON_BREAK';
-        breakStartTime = Date.now();
+// Redundant listener removed - unified into pause-monitoring handler
 
-        // Immediate report for auto-break status change
-        scheduler.sendMonitoringReport(mainWindow, currentUser, getSessionData, null);
-
-        scheduler.stopMonitoring();
-        activityTracker.stop();
-        monitoringWorker.stop();
-
-        sessionManager.saveSession(getSessionData());
-    }
-});
 
 ipcMain.handle('start-meeting', () => {
     monitoringState = 'IN_MEETING';
@@ -312,12 +369,23 @@ ipcMain.handle('start-meeting', () => {
     return true;
 });
 
-ipcMain.handle('pause-monitoring', () => {
-    monitoringState = 'ON_BREAK';
-    breakStartTime = Date.now();
+ipcMain.handle('pause-monitoring', (event, breakType) => {
+    const type = breakType || 'break';
+    monitoringState = (type === 'auto_break' ? 'AUTO_BREAK' : 'ON_BREAK');
 
-    // Immediate report for ON_BREAK state before stopping trackers
-    scheduler.sendMonitoringReport(mainWindow, currentUser, getSessionData, null);
+    // For auto-break, we backdate the start time to include the idle period
+    if (type === 'auto_break') {
+        breakStartTime = Date.now() - (120 * 1000);
+    } else {
+        breakStartTime = Date.now();
+    }
+
+    // Immediate report for pause state before stopping trackers
+    scheduler.sendMonitoringReport(mainWindow, currentUser, getSessionData, null, null, {
+        breakType: type,
+        idleThreshold: type === 'auto_break' ? 120 : null,
+        idleTimeAtTrigger: type === 'auto_break' ? 120 : null
+    });
 
     scheduler.stopMonitoring();
     activityTracker.stop();
@@ -432,12 +500,16 @@ ipcMain.on('minimize-app', () => {
     if (mainWindow) mainWindow.minimize();
 });
 
-ipcMain.handle('stop-monitoring', (event, projectData) => {
+function internalStopMonitoring(projectData) {
+    if (monitoringState === 'IDLE') return false;
+
+    logger.info(`Stopping monitoring (Manual/Auto). Status: ${monitoringState}`);
+
     // Immediate report for IDLE/STOP state before resetting trackers
     scheduler.sendMonitoringReport(mainWindow, currentUser, getSessionData, null, projectData, { isFinal: true });
 
     scheduler.stopMonitoring();
-    activityTracker.stop(); // Ensure activity tracker also stops
+    activityTracker.stop();
     monitoringWorker.stop();
 
     if (sessionSaveInterval) clearInterval(sessionSaveInterval);
@@ -451,7 +523,36 @@ ipcMain.handle('stop-monitoring', (event, projectData) => {
     meetingStartTime = null;
     monitoringState = 'IDLE';
 
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('monitoring-state', false);
+    }
+
     return false;
+}
+
+function checkMidnightAutoStop() {
+    const now = new Date();
+    const currentHour = now.getHours();
+    const currentDate = now.toDateString();
+
+    if (currentHour === 0 && monitoringState !== 'IDLE' && lastMidnightStopDate !== currentDate) {
+        logger.info('Midnight auto-stop condition met. Notifying renderer...');
+        lastMidnightStopDate = currentDate;
+
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.setAlwaysOnTop(true);
+            mainWindow.show();
+            mainWindow.restore();
+            mainWindow.focus();
+            setTimeout(() => mainWindow.setAlwaysOnTop(false), 2000);
+
+            mainWindow.webContents.send('midnight-auto-stop');
+        }
+    }
+}
+
+ipcMain.handle('stop-monitoring', (event, projectData) => {
+    return internalStopMonitoring(projectData);
 });
 
 ipcMain.handle('get-monitoring-state', () => {

@@ -96,8 +96,8 @@ function startMonitoring(mainWindow, user, getSessionData) {
         // Skip check if not active or within 30-second grace period after start/resume
         if (stats.status !== 'ACTIVE' || elapsedSinceStart < 30) return;
 
-        if (activityTracker.continuousIdleSeconds >= 900) { // 900 seconds = 15 minutes
-            logger.info(`Auto-break triggered: 15 minutes idle (Current: ${activityTracker.continuousIdleSeconds}s)`);
+        if (activityTracker.continuousIdleSeconds >= 120) { // 120 seconds = 2 minutes
+            logger.info(`Auto-break triggered: 2 minutes idle (Current: ${activityTracker.continuousIdleSeconds}s)`);
 
             // Focus and show window reliably
             mainWindow.setAlwaysOnTop(true);
@@ -163,11 +163,14 @@ async function sendMonitoringReport(mainWindow, user, getSessionData, imageUrl =
             keyPresses: activity.keyPresses,
             activeSeconds: activity.activeSeconds,
             idleSeconds: activity.idleSeconds,
-            status: options.isFinal ? 'stop' : stats.status,
+            status: options.isFinal ? 'stop' : (options.breakType || (stats.status === 'AUTO_BREAK' ? 'auto_break' : (stats.status === 'ON_BREAK' ? 'break' : (stats.status || 'ACTIVE')))),
+            idleThreshold: options.idleThreshold || null,
+            idleTimeAtTrigger: options.idleTimeAtTrigger || null,
             monitoringDone: options.isFinal || false,
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
             sessionTime: formatTime(stats.sessionSeconds),
             breakTime: formatTime(stats.breakSeconds),
+            autoBreakTime: formatTime(stats.autoBreakSeconds || 0),
             meetingTime: formatTime(stats.meetingSeconds || 0),
             appUsage: appUsage,
             ...monitoringWorker.getCurrentData(),

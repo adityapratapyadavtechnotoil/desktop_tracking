@@ -1,10 +1,11 @@
 {
   "name": "electron-screenshot-uploader",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Automatically captures and uploads screenshots to Cloudinary",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "dev": "electron . --enable-logging",
     "test": "echo \"Error: no test specified\" && exit 1",
     "version:patch": "npm version patch --no-git-tag-version",
     "build": "npm run version:patch && electron-builder",
@@ -24,7 +25,8 @@
       "**/node_modules/screenshot-desktop/**/*",
       "**/node_modules/uiohook-napi/**/*",
       "**/node_modules/active-win/**/*",
-      "**/node_modules/active-win-win32/**/*"
+      "**/node_modules/active-win-win32/**/*",
+      "**/scripts/**/*"
     ],
     "directories": {
       "output": "dist"
