@@ -138,9 +138,14 @@ window.electronAPI.onMonitoringStateAuto((autoState) => {
 });
 
 window.electronAPI.onMidnightAutoStop(() => {
-    if (controller.state !== 'IDLE') {
-        controller.stop();
-    }
+    // Monitoring is already stopped in main.js
+    controller.state = 'IDLE';
+    controller.stopSessionTimer();
+    controller.stopBreakTimer();
+    controller.stopMeetingTimer();
+    updateStateUI('IDLE');
+
+    alert('Monitoring has been automatically stopped because it is midnight. Please start again if you are still working.');
 });
 
 if (modalResumeBtn) {
@@ -170,6 +175,7 @@ async function init() {
         updateStateUI('ACTIVE');
     } else {
         updateStateUI('IDLE');
+        // Pending updates will be checked when user clicks START
     }
 }
 

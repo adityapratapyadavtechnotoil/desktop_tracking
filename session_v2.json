@@ -1,0 +1,20 @@
+{
+  "userId": "test-user-id",
+  "userData": {
+    "id": "test-user-id",
+    "email": "test@example.com",
+    "firstName": "Test",
+    "lastName": "User"
+  },
+  "sessionStartTime": null,
+  "accumulatedBreakSeconds": 0,
+  "accumulatedAutoBreakSeconds": 0,
+  "breakStartTime": null,
+  "accumulatedMeetingSeconds": 0,
+  "meetingStartTime": null,
+  "monitoringState": "IDLE",
+  "stopReason": null,
+  "projectUpdateRequired": true,
+  "pendingSessionData": null,
+  "lastSavedDate": "2026-03-20"
+}

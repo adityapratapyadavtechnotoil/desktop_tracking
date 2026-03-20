@@ -96,8 +96,8 @@ function startMonitoring(mainWindow, user, getSessionData) {
         // Skip check if not active or within 30-second grace period after start/resume
         if (stats.status !== 'ACTIVE' || elapsedSinceStart < 30) return;
 
-        if (activityTracker.continuousIdleSeconds >= 120) { // 120 seconds = 2 minutes
-            logger.info(`Auto-break triggered: 2 minutes idle (Current: ${activityTracker.continuousIdleSeconds}s)`);
+        if (activityTracker.continuousIdleSeconds >= 900) { // 900 seconds = 15 minutes
+            logger.info(`Auto-break triggered: 15 minutes idle (Current: ${activityTracker.continuousIdleSeconds}s)`);
 
             // Focus and show window reliably
             mainWindow.setAlwaysOnTop(true);
@@ -134,7 +134,7 @@ const reportQueue = require('./services/reportQueue');
 async function sendMonitoringReport(mainWindow, user, getSessionData, imageUrl = null, projects = null, options = {}) {
     if (!user) return false;
 
-    logger.info(`Generating monitoring report${imageUrl ? ' with screenshot' : ' (status change)'}...`);
+    logger.info(`Generating monitoring report${imageUrl ? ' with screenshot' : ' (status change)'}...${projects ? ` (${projects.length} projects)` : ''}`);
 
     let payload = null;
     try {
@@ -173,6 +173,7 @@ async function sendMonitoringReport(mainWindow, user, getSessionData, imageUrl =
             autoBreakTime: formatTime(stats.autoBreakSeconds || 0),
             meetingTime: formatTime(stats.meetingSeconds || 0),
             appUsage: appUsage,
+            projectUpdateRequired: options.projectUpdateRequired || false,
             ...monitoringWorker.getCurrentData(),
             ...(await networkTracker.getNetworkDetails()),
             ...(projects ? { projects } : {})

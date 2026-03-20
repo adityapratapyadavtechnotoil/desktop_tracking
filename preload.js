@@ -17,5 +17,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     openExternal: (url) => ipcRenderer.send('open-external', url),
     minimizeApp: () => ipcRenderer.send('minimize-app'),
     getAppVersion: () => ipcRenderer.invoke('get-app-version'),
-    onMidnightAutoStop: (callback) => ipcRenderer.on('midnight-auto-stop', (_event) => callback())
+    onMidnightAutoStop: (callback) => ipcRenderer.on('midnight-auto-stop', (_event) => callback()),
+    
+    // Pending updates APIs
+    checkPendingUpdates: () => ipcRenderer.invoke('api:check-pending-updates'),
+    submitPendingUpdates: (payload) => ipcRenderer.invoke('api:submit-pending-updates', payload),
+    
+    // Stop modal projects API
+    getAllProjects: () => ipcRenderer.invoke('api:get-all-projects')
 });
+

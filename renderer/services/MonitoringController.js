@@ -14,6 +14,8 @@ class MonitoringController {
         this.autoBreakSeconds = 0;
         this.meetingSeconds = 0;
         this.assignedProjects = [];
+        this.pendingSessionId = null; // Store ID of session requiring update
+        this.pendingDate = null; // Store date of pending session
 
         this.sessionTimerInterval = null;
         this.breakTimerInterval = null;
@@ -33,6 +35,34 @@ class MonitoringController {
     // State Transitions
     async start() {
         if (this.state !== MonitoringState.IDLE) return;
+
+        // Check for pending updates before starting
+        const pendingResult = await window.electronAPI.checkPendingUpdates();
+        
+        if (pendingResult.success && pendingResult.hasPending) {
+            // Extract first pending session with projects
+            const pendingData = pendingResult.data.pendingUpdates[0];
+            this.pendingSessionId = pendingData._id;
+            this.pendingDate = pendingData.date;
+            
+            const projects = pendingData.assignProjects || [];
+            if (projects.length > 0) {
+                // Format projects with date info for modal
+                const projectsWithDate = projects.map(p => ({
+                    id: p.id,
+                    name: p.name,
+                    date: pendingData.date  // Add the date to each project
+                }));
+                
+                window.StopMonitoringModal.show(projectsWithDate, {
+                    title: `Previous Session Updates Required (${pendingData.date})`,
+                    isMandatory: true,
+                    onSubmit: (projectData) => this.submitPendingUpdatesOnly(projectData),
+                    onCancel: () => console.log("Start monitoring blocked by pending updates")
+                });
+                return;
+            }
+        }
 
         try {
             const success = await window.electronAPI.startMonitoring();
@@ -91,36 +121,109 @@ class MonitoringController {
     async stop() {
         if (this.state === MonitoringState.IDLE) return;
 
-        // If user has assigned projects, show the modal first
-        if (this.assignedProjects && this.assignedProjects.length > 0) {
-            window.StopMonitoringModal.show(this.assignedProjects, {
-                onSubmit: (projectData) => this.submitStopWithProjects(projectData),
-                onCancel: () => console.log("Stop monitoring cancelled by user")
-            });
-            return;
+        try {
+            // Fetch all projects for the stop modal
+            const projectsResult = await window.electronAPI.getAllProjects();
+            
+            if (projectsResult.success && projectsResult.projects && projectsResult.projects.length > 0) {
+                // Show stop modal with all projects
+                window.StopMonitoringModal.show(projectsResult.projects, {
+                    title: "Project Work Update",
+                    isMandatory: false,
+                    onSubmit: (projectData) => this.submitStopWithProjects(projectData),
+                    onCancel: () => this.performStopWithoutUpdate()
+                });
+                return;
+            }
+            
+            // If no projects, just stop
+            await window.electronAPI.stopMonitoring();
+            this.performStop();
+        } catch (error) {
+            console.error("Failed to stop monitoring:", error);
+            // Fallback: stop without modal
+            window.electronAPI.stopMonitoring();
+            this.performStop();
         }
-
-        // Default stop if no projects
-        this.performStop();
     }
 
     async submitStopWithProjects(projectData) {
         try {
+            // Hide modal first
+            window.StopMonitoringModal.hide();
+            
+            // For manual stop, submit projects to employee-monitor API via stopMonitoring
             await window.electronAPI.stopMonitoring(projectData);
             this.performStop();
-            alert("Monitoring stopped successfully and updates submitted.");
+            alert("Monitoring stopped and updates submitted successfully.");
         } catch (error) {
             console.error("Failed to stop monitoring with updates:", error);
-            alert("Failed to submit updates. Please try again.");
+            alert(`Error: ${error.message}`);
+        }
+    }
+
+    async performStopWithoutUpdate() {
+        try {
+            // Hide modal first
+            window.StopMonitoringModal.hide();
+            
+            // User cancelled update - stop without submitting projects
+            await window.electronAPI.stopMonitoring();
+            this.performStop();
+        } catch (error) {
+            console.error("Failed to stop monitoring:", error);
+        }
+    }
+
+    async submitPendingUpdatesOnly(projectData) {
+        try {
+            const result = await window.electronAPI.submitPendingUpdates({
+                _id: this.pendingSessionId,
+                date: this.pendingDate,  // Include the date for which we're submitting updates
+                projects: projectData
+            });
+
+            if (result.success) {
+                // Clear pending state
+                this.pendingSessionId = null;
+                this.pendingDate = null;
+                
+                // Check if there are more pending records
+                const pendingResult = await window.electronAPI.checkPendingUpdates();
+                
+                if (pendingResult.success && pendingResult.hasPending) {
+                    // More pending records exist - show the next one (recursively calls start)
+                    console.log(`Previous updates submitted. Found ${pendingResult.data.count} more pending records...`);
+                    await this.start();
+                } else {
+                    // No more pending records - all done!
+                    alert("All pending updates submitted successfully. Starting monitoring now...");
+                    
+                    // Now start monitoring after all pending updates are resolved
+                    try {
+                        const success = await window.electronAPI.startMonitoring();
+                        if (success) {
+                            this.state = MonitoringState.ACTIVE;
+                            await this.syncSession();
+                            this.notifyUI();
+                        }
+                    } catch (error) {
+                        console.error("Failed to start monitoring:", error);
+                    }
+                }
+            } else {
+                throw new Error(result.error || "Failed to submit updates");
+            }
+        } catch (error) {
+            console.error("Failed to submit pending updates:", error);
+            alert(`Error: ${error.message}. Please try again.`);
         }
     }
 
     async performStop() {
         try {
-            if (this.assignedProjects.length === 0) {
-                await window.electronAPI.stopMonitoring();
-            }
-
+            // internalStopMonitoring will be called in main via stopMonitoring
+            // but we ensure local state is cleared
             this.state = MonitoringState.IDLE;
             this.stopSessionTimer();
             this.stopBreakTimer();

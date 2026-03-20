@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, shell, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -171,7 +171,11 @@ async function checkAutoLogin() {
         meetingStartTime = saved.meetingStartTime;
         monitoringState = saved.monitoringState;
 
-        logger.info(`Auto-login successful for: ${currentUser.email}. State: ${monitoringState}`);
+        // NEW: Check for pending project update
+        const projectUpdateRequired = saved.projectUpdateRequired || false;
+        const pendingSessionData = saved.pendingSessionData || null;
+
+        logger.info(`Auto-login successful for: ${currentUser.email}. State: ${monitoringState}. PendingUpdate: ${projectUpdateRequired}`);
 
         mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
         updateTrayMenu();
@@ -180,7 +184,8 @@ async function checkAutoLogin() {
         const reportQueue = require('./services/reportQueue');
         reportQueue.init();
 
-        if (monitoringState === 'ACTIVE') {
+        // CRITICAL: Don't auto-start if there's a pending project update
+        if (monitoringState === 'ACTIVE' && !projectUpdateRequired) {
             scheduler.startMonitoring(mainWindow, currentUser, getSessionData);
             monitoringWorker.start();
 
@@ -188,6 +193,10 @@ async function checkAutoLogin() {
             sessionSaveInterval = setInterval(() => {
                 sessionManager.saveSession(getSessionData());
             }, 30000);
+        } else if (projectUpdateRequired) {
+            // Log pending state but keep in IDLE
+            logger.info(`Session has pending project update. Keeping monitoring IDLE until update submitted.`);
+            monitoringState = 'IDLE';
         }
     } else {
         logger.info('No valid session for auto-login.');
@@ -278,10 +287,27 @@ app.whenReady().then(async () => {
     createTray();
     logger.info('App is ready.');
 
+    // Power Monitoring (Sleep/Shutdown)
+    powerMonitor.on('suspend', () => {
+        logger.info('System is suspending. Stopping monitoring...');
+        internalStopMonitoring(null);
+    });
+
+    powerMonitor.on('shutdown', () => {
+        logger.info('System is shutting down. Stopping monitoring...');
+        internalStopMonitoring(null);
+    });
+
+    powerMonitor.on('resume', () => {
+        logger.info('System resumed from sleep.');
+        // The midnight check will handle it if the day changed while sleeping
+        checkMidnightAutoStop();
+    });
 
     // Midnight Auto-Stop Check (Every minute)
     setInterval(checkMidnightAutoStop, 60000);
 });
+
 
 app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') {
@@ -428,7 +454,7 @@ ipcMain.on('auth:login-success', async (event, userData) => {
 
         logger.info(`Session restored from local storage. State: ${monitoringState}`);
 
-        // If it was active, resume monitoring
+        // Auto-start if monitoring was active before restart
         if (monitoringState === 'ACTIVE') {
             scheduler.startMonitoring(mainWindow, currentUser, getSessionData);
             monitoringWorker.start();
@@ -500,13 +526,116 @@ ipcMain.on('minimize-app', () => {
     if (mainWindow) mainWindow.minimize();
 });
 
-function internalStopMonitoring(projectData) {
+// API: Check for pending project updates
+ipcMain.handle('api:check-pending-updates', async (event) => {
+    if (!currentUser) {
+        logger.warn('Cannot check pending updates: No user logged in');
+        return { success: false, message: 'No user logged in' };
+    }
+
+    try {
+        const userId = currentUser.id || currentUser._id || currentUser.userId;
+        const response = await fetch(`https://office-time-tracking-zfzf.vercel.app/api/monitor/pending-updates?userId=${userId}`);
+        const data = await response.json();
+
+        if (data.success && data.data.pendingUpdates && data.data.pendingUpdates.length > 0) {
+            logger.info(`Pending updates found: ${data.data.pendingUpdates.length} records`);
+            return {
+                success: true,
+                hasPending: true,
+                data: data.data
+            };
+        }
+
+        logger.info('No pending updates found');
+        return { success: true, hasPending: false };
+    } catch (err) {
+        logger.error(`Failed to check pending updates: ${err.message}`);
+        return { success: false, error: err.message };
+    }
+});
+
+// API: Get all projects for stop modal
+ipcMain.handle('api:get-all-projects', async (event) => {
+    if (!currentUser) {
+        logger.warn('Cannot get projects: No user logged in');
+        return { success: false, message: 'No user logged in' };
+    }
+
+    try {
+        const userId = currentUser.id || currentUser._id || currentUser.userId;
+        const response = await fetch(`https://office-time-tracking-zfzf.vercel.app/api/monitor/pending-updates?userId=${userId}`);
+        const data = await response.json();
+
+        if (data.success && data.allProject) {
+            logger.info(`All projects fetched: ${data.allProject.length} projects`);
+            return {
+                success: true,
+                projects: data.allProject
+            };
+        }
+
+        logger.info('No projects found');
+        return { success: true, projects: [] };
+    } catch (err) {
+        logger.error(`Failed to get all projects: ${err.message}`);
+        return { success: false, error: err.message };
+    }
+});
+
+// API: Submit project updates for pending session
+ipcMain.handle('api:submit-pending-updates', async (event, payload) => {
+    if (!currentUser) {
+        logger.warn('Cannot submit updates: No user logged in');
+        return { success: false, message: 'No user logged in' };
+    }
+
+    try {
+        const userId = currentUser.id || currentUser._id || currentUser.userId;
+
+        const submitPayload = {
+            _id: payload._id,
+            userId: userId,
+            projects: payload.projects // Array of { projectId, update, hoursWorked }
+        };
+
+        logger.info(`Submitting project updates for session: ${payload._id}`);
+
+        const response = await fetch('https://office-time-tracking-zfzf.vercel.app/api/monitor/update-projects', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(submitPayload)
+        });
+
+        if (response.ok) {
+            const result = await response.json();
+            logger.info(`Project updates submitted successfully`);
+            return { success: true, data: result };
+        } else {
+            const errorText = await response.text();
+            logger.error(`Submit updates API failed: ${response.status} ${errorText}`);
+            return { success: false, error: `API Error: ${response.status}` };
+        }
+    } catch (err) {
+        logger.error(`Failed to submit project updates: ${err.message}`);
+        return { success: false, error: err.message };
+    }
+});
+
+async function internalStopMonitoring(projectData, skipFinalReport = false, isMidnightStop = false) {
     if (monitoringState === 'IDLE') return false;
 
-    logger.info(`Stopping monitoring (Manual/Auto). Status: ${monitoringState}`);
+    logger.info(`Stopping monitoring (Manual/Auto). Status: ${monitoringState}. IsMidnightStop: ${isMidnightStop}. HasProjects: ${!!projectData}`);
 
     // Immediate report for IDLE/STOP state before resetting trackers
-    scheduler.sendMonitoringReport(mainWindow, currentUser, getSessionData, null, projectData, { isFinal: true });
+    if (!skipFinalReport) {
+        // Pass projectUpdateRequired flag to API if midnight stop
+        // Use await to ensure report is sent (or enqueued) before app exit
+        await scheduler.sendMonitoringReport(mainWindow, currentUser, getSessionData, null, projectData, {
+            isFinal: true,
+            projectUpdateRequired: isMidnightStop
+        });
+    }
 
     scheduler.stopMonitoring();
     activityTracker.stop();
@@ -514,30 +643,63 @@ function internalStopMonitoring(projectData) {
 
     if (sessionSaveInterval) clearInterval(sessionSaveInterval);
     sessionSaveInterval = null;
-    sessionManager.clearSession();
 
+    // Reset live session state
     sessionStartTime = null;
     accumulatedBreakSeconds = 0;
+    accumulatedAutoBreakSeconds = 0;
     breakStartTime = null;
     accumulatedMeetingSeconds = 0;
     meetingStartTime = null;
     monitoringState = 'IDLE';
 
+    // Reset local session state without logging out
+    if (isMidnightStop) {
+        // Specifically for midnight stop, we MUST ensure the flag is set in regional state before reset
+        await sessionManager.saveSession({
+            projectUpdateRequired: true,
+            monitoringState: 'IDLE'
+        });
+    }
+
+    await sessionManager.resetMonitoringState();
+
     if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('monitoring-state', false);
+    }
+
+    // NEW: Auto-close app after midnight stop
+    if (isMidnightStop) {
+        logger.info('Exiting app after midnight auto-stop.');
+        // Small delay to ensure any remaining logs/IPC are processed
+        setTimeout(() => {
+            app.quit();
+        }, 1000);
     }
 
     return false;
 }
 
 function checkMidnightAutoStop() {
+    if (monitoringState === 'IDLE') return;
+
     const now = new Date();
-    const currentHour = now.getHours();
     const currentDate = now.toDateString();
 
-    if (currentHour === 0 && monitoringState !== 'IDLE' && lastMidnightStopDate !== currentDate) {
-        logger.info('Midnight auto-stop condition met. Notifying renderer...');
+    // 1. Precise midnight check (current hour is 0)
+    const isMidnight = now.getHours() === 0;
+
+    // 2. Cross-day check (session started on a previous date)
+    // This handles the case where the computer was asleep during midnight and just woke up
+    const sessionDate = sessionStartTime ? new Date(sessionStartTime).toDateString() : currentDate;
+    const isDifferentDay = sessionDate !== currentDate;
+
+    if ((isMidnight || isDifferentDay) && lastMidnightStopDate !== currentDate) {
+        logger.info(`Midnight auto-stop condition met. (Midnight: ${isMidnight}, DifferentDay: ${isDifferentDay}). Stopping monitoring automatically...`);
         lastMidnightStopDate = currentDate;
+
+        // Force stop monitoring immediately - mark as midnight stop to trigger pending update workflow
+        internalStopMonitoring(null, false, true);
 
         if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.setAlwaysOnTop(true);
@@ -550,6 +712,7 @@ function checkMidnightAutoStop() {
         }
     }
 }
+
 
 ipcMain.handle('stop-monitoring', (event, projectData) => {
     return internalStopMonitoring(projectData);
@@ -573,4 +736,42 @@ ipcMain.handle('get-session-stats', () => {
 
 ipcMain.handle('get-app-version', () => {
     return app.getVersion();
+});
+
+ipcMain.handle('api:get-pending-updates', async (event, userId) => {
+    try {
+        const response = await fetch(`https://office-time-tracking-zfzf.vercel.app/api/monitor/pending-updates?userId=${userId}`);
+        if (!response.ok) throw new Error(`API Error: ${response.status}`);
+        const result = await response.json();
+        // Return the whole data object if pendingUpdate is true
+        if (result.pendingUpdate && result.data) {
+            return result.data;
+        }
+        return null;
+    } catch (err) {
+        logger.error(`Failed to fetch pending updates: ${err.message}`);
+        return null;
+    }
+});
+
+ipcMain.handle('api:submit-project-updates', async (event, payload) => {
+    try {
+        const response = await fetch('https://office-time-tracking-zfzf.vercel.app/api/monitor/update-projects', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+
+        if (!response.ok) {
+            const errorText = await response.text();
+            throw new Error(`API Error: ${response.status} ${errorText}`);
+        }
+
+        const result = await response.json();
+        logger.info(`Project updates submitted successfully. Session ID: ${payload._id || 'N/A'}`);
+        return { success: true, data: result };
+    } catch (err) {
+        logger.error(`Failed to submit project updates: ${err.message}`);
+        return { success: false, error: err.message };
+    }
 });

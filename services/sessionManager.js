@@ -14,6 +14,9 @@ class SessionManager {
             accumulatedMeetingSeconds: 0,
             meetingStartTime: null,
             monitoringState: 'IDLE',
+            stopReason: null,
+            projectUpdateRequired: false,
+            pendingSessionData: null, // Stores session ID and project info for pending updates
             lastSavedDate: null
         };
     }
@@ -22,9 +25,19 @@ class SessionManager {
         const saved = await storage.load(this.FILENAME);
         const today = new Date().toISOString().split('T')[0];
 
-        if (saved && saved.lastSavedDate === today && saved.userData) {
-            this.state = saved;
-            return this.state;
+        if (saved && saved.userData) {
+            // IMPORTANT: If session has pending project update, ALWAYS restore it
+            // even if date changed (crossed day boundary at midnight)
+            if (saved.projectUpdateRequired) {
+                this.state = saved;
+                return this.state;
+            }
+
+            // Otherwise, only restore if same day
+            if (saved.lastSavedDate === today) {
+                this.state = saved;
+                return this.state;
+            }
         }
         return null;
     }
@@ -54,8 +67,34 @@ class SessionManager {
             accumulatedMeetingSeconds: 0,
             meetingStartTime: null,
             monitoringState: 'IDLE',
+            stopReason: null,
+            projectUpdateRequired: false,
+            pendingSessionData: null, // Stores session ID and project info for pending updates
             lastSavedDate: new Date().toISOString().split('T')[0]
         };
+    }
+
+    /**
+     * Resets only the monitoring-related state while preserving user login.
+     * This is used when monitoring stops (manually or at midnight).
+     */
+    async resetMonitoringState() {
+        this.state = {
+            ...this.state,
+            sessionStartTime: null,
+            accumulatedBreakSeconds: 0,
+            accumulatedAutoBreakSeconds: 0,
+            breakStartTime: null,
+            accumulatedMeetingSeconds: 0,
+            meetingStartTime: null,
+            monitoringState: 'IDLE',
+            stopReason: null,
+            // projectUpdateRequired and pendingSessionData are NOT reset here 
+            // as they might be set right before this call (e.g. in midnight stop)
+            lastSavedDate: new Date().toISOString().split('T')[0]
+        };
+        await storage.save(this.FILENAME, this.state);
+        logger.info(`SessionManager: Reset monitoring state for ${this.state.userId}`);
     }
 
     async saveSession(currentState) {

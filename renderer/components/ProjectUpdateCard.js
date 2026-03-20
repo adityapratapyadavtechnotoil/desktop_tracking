@@ -19,6 +19,9 @@ class ProjectUpdateCard {
             gap: 16px;
             text-align: left;
             transition: all 0.3s ease;
+            pointer-events: auto;
+            position: relative;
+            z-index: 2000;
         `;
 
         card.innerHTML = `
@@ -31,7 +34,7 @@ class ProjectUpdateCard {
                 <textarea 
                     class="project-update-text" 
                     placeholder="Short summary of work..."
-                    style="min-height: 80px; resize: vertical; padding: 12px; border-radius: 12px; background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(255,255,255,0.1); color: white; font-family: inherit; font-size: 14px; outline: none; transition: border-color 0.3s ease;"
+                    style="min-height: 80px; resize: vertical; padding: 12px; border-radius: 12px; background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(255,255,255,0.1); color: white; font-family: inherit; font-size: 14px; outline: none; transition: border-color 0.3s ease; pointer-events: auto !important; position: relative; z-index: 2001; box-sizing: border-box; -webkit-appearance: none; -moz-appearance: none; appearance: none;"
                 ></textarea>
             </div>
 
@@ -44,7 +47,7 @@ class ProjectUpdateCard {
                     step="0.1" 
                     min="0" 
                     max="24"
-                    style="width: 80px; height: 40px; text-align: center; border-radius: 12px; background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(255,255,255,0.1); color: white; font-family: 'JetBrains Mono', monospace; font-size: 14px; outline: none; transition: border-color 0.3s ease;"
+                    style="width: 80px; height: 40px; text-align: center; border-radius: 12px; background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(255,255,255,0.1); color: white; font-family: 'JetBrains Mono', monospace; font-size: 14px; outline: none; transition: border-color 0.3s ease; pointer-events: auto !important; position: relative; z-index: 2001; box-sizing: border-box; -webkit-appearance: none; -moz-appearance: none; appearance: none; padding: 8px;"
                 >
             </div>
 `;

@@ -36,14 +36,17 @@ class StopMonitoringModal {
             flex-direction: column;
             overflow: hidden;
             max-height: 90vh;
+            pointer-events: auto;
+            position: relative;
+            z-index: 2001;
         `;
 
         modal.innerHTML = `
-            <div style="padding: 24px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); font-size: 20px; font-weight: 800; color: #fff; letter-spacing: -0.02em;">
+            <div id="modal-title" style="padding: 24px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); font-size: 20px; font-weight: 800; color: #fff; letter-spacing: -0.02em;">
                 Project Work Update
             </div>
             
-            <div id="project-list-container" style="padding: 24px; overflow-y: auto; max-height: 420px; flex: 1; display: flex; flex-direction: column; gap: 8px;">
+            <div id="project-list-container" style="padding: 24px; overflow-y: auto; max-height: 420px; flex: 1; display: flex; flex-direction: column; gap: 8px; pointer-events: auto; position: relative; z-index: 2001;">
                 <!-- Project cards go here -->
             </div>
 
@@ -71,6 +74,18 @@ class StopMonitoringModal {
     show(projects, options) {
         this.onCancel = options.onCancel;
         this.onSubmit = options.onSubmit;
+
+        // Update Title
+        const titleEl = this.overlay.querySelector('#modal-title');
+        titleEl.innerText = options.title || "Project Work Update";
+
+        // Handle Mandatory state (hide cancel button)
+        const cancelBtn = this.overlay.querySelector('#p-modal-cancel');
+        if (options.isMandatory) {
+            cancelBtn.style.display = 'none';
+        } else {
+            cancelBtn.style.display = 'block';
+        }
 
         const container = this.overlay.querySelector('#project-list-container');
         container.innerHTML = '';

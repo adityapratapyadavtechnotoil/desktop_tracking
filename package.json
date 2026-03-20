@@ -85,7 +85,8 @@
     "express": "^5.2.1",
     "fs-extra": "^11.2.0",
     "screenshot-desktop": "^1.15.0",
-    "uiohook-napi": "^1.5.4"
+    "uiohook-napi": "^1.5.4",
+    "node-cron": "^3.0.2"
   },
   "devDependencies": {
     "electron": "^29.0.0",
