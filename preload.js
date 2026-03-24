@@ -27,7 +27,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getAllProjects: () => ipcRenderer.invoke('api:get-all-projects'),
 
     // macOS Permission APIs
-    checkPermissions: () => ipcRenderer.invoke('api:check-permissions'),
-    requestPermissions: () => ipcRenderer.invoke('api:request-permissions')
+    requestPermissions: () => ipcRenderer.invoke('api:request-permissions'),
+    testMidnightStop: () => ipcRenderer.invoke('test-midnight-stop'),
+    testShutdown: () => ipcRenderer.invoke('test-shutdown')
 });
-

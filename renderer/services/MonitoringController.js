@@ -105,7 +105,6 @@ class MonitoringController {
     }
 
     async resume() {
-        if (this.state !== MonitoringState.ON_BREAK && this.state !== MonitoringState.IN_MEETING && this.state !== MonitoringState.AUTO_BREAK) return;
 
         try {
             const success = await window.electronAPI.startMonitoring();

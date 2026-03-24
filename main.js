@@ -70,6 +70,14 @@ function getSessionData() {
     }
 
     return {
+        sessionStartTime,
+        accumulatedBreakSeconds,
+        accumulatedAutoBreakSeconds,
+        breakStartTime,
+        accumulatedMeetingSeconds,
+        meetingStartTime,
+        monitoringState,
+        // Also keep these for scheduler reporting
         sessionSeconds,
         breakSeconds: totalBreakSeconds,
         autoBreakSeconds: totalAutoBreakSeconds,
@@ -179,7 +187,19 @@ async function checkAutoLogin() {
 
         mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
         updateTrayMenu();
-        activityTracker.start();
+
+        // macOS Specific: Only start tracker if permissions granted
+        let canStartTracker = true;
+        if (process.platform === 'darwin') {
+            const { systemPreferences } = require('electron');
+            canStartTracker = systemPreferences.isTrustedAccessibilityClient(false);
+        }
+
+        if (canStartTracker) {
+            activityTracker.start();
+        } else {
+            logger.warn('AutoLogin: Skipping activityTracker.start() due to missing macOS permissions.');
+        }
 
         const reportQueue = require('./services/reportQueue');
         reportQueue.init();
@@ -212,8 +232,12 @@ function updateTrayMenu() {
         { label: 'Open App', click: () => mainWindow.show() },
         {
             label: 'Start Monitoring',
-            click: () => {
+            click: async () => {
                 if (currentUser) {
+                    if (process.platform === 'darwin') {
+                        const allowed = await macPermissionGuard.auditPermissions();
+                        if (!allowed) return;
+                    }
                     activityTracker.start(); // Ensure tracker starts
                     activityTracker.resetContinuousIdle();
                     scheduler.startMonitoring(mainWindow, currentUser, getSessionData);
@@ -321,9 +345,15 @@ app.whenReady().then(async () => {
         }
     });
 
-    powerMonitor.on('shutdown', () => {
-        logger.info('System is shutting down. Stopping monitoring...');
-        internalStopMonitoring(null);
+    powerMonitor.on('shutdown', async () => {
+        logger.info(`System is shutting down. Current state: ${monitoringState}`);
+        if (monitoringState === 'ACTIVE' || monitoringState === 'IN_MEETING') {
+            logger.info('Stopping active monitoring due to shutdown...');
+            await internalStopMonitoring(null);
+        } else {
+            logger.info('Session is on break or idle. Saving and letting it persist...');
+            await sessionManager.saveSession(getSessionData());
+        }
     });
 
     powerMonitor.on('resume', () => {
@@ -666,15 +696,21 @@ ipcMain.handle('api:submit-pending-updates', async (event, payload) => {
 async function internalStopMonitoring(projectData, skipFinalReport = false, isMidnightStop = false) {
     if (monitoringState === 'IDLE') return false;
 
-    logger.info(`Stopping monitoring (Manual/Auto). Status: ${monitoringState}. IsMidnightStop: ${isMidnightStop}. HasProjects: ${!!projectData}`);
+    // Calculate effective work time to avoid nagging for empty/break sessions
+    const stats = getSessionData();
+    const workSeconds = stats.sessionSeconds - (stats.breakSeconds || 0) - (stats.autoBreakSeconds || 0) - (stats.meetingSeconds || 0);
+    const hasSubstantialWork = workSeconds > 60; // More than 1 minute of work
+    const projectUpdateRequired = isMidnightStop && hasSubstantialWork;
+
+    logger.info(`Stopping monitoring (Manual/Auto). Status: ${monitoringState}. IsMidnightStop: ${isMidnightStop}. WorkSeconds: ${workSeconds}. RequiredUpdate: ${projectUpdateRequired}`);
 
     // Immediate report for IDLE/STOP state before resetting trackers
     if (!skipFinalReport) {
-        // Pass projectUpdateRequired flag to API if midnight stop
+        // Pass projectUpdateRequired flag to API if midnight stop and work was done
         // Use await to ensure report is sent (or enqueued) before app exit
         await scheduler.sendMonitoringReport(mainWindow, currentUser, getSessionData, null, projectData, {
             isFinal: true,
-            projectUpdateRequired: isMidnightStop
+            projectUpdateRequired: projectUpdateRequired
         });
     }
 
@@ -695,7 +731,7 @@ async function internalStopMonitoring(projectData, skipFinalReport = false, isMi
     monitoringState = 'IDLE';
 
     // Reset local session state without logging out
-    if (isMidnightStop) {
+    if (projectUpdateRequired) {
         // Specifically for midnight stop, we MUST ensure the flag is set in regional state before reset
         await sessionManager.saveSession({
             projectUpdateRequired: true,
@@ -797,6 +833,7 @@ ipcMain.handle('api:get-pending-updates', async (event, userId) => {
     }
 });
 
+
 ipcMain.handle('api:submit-project-updates', async (event, payload) => {
     try {
         const response = await fetch('https://office-time-tracking-zfzf.vercel.app/api/monitor/update-projects', {
@@ -812,6 +849,8 @@ ipcMain.handle('api:submit-project-updates', async (event, payload) => {
 
         const result = await response.json();
         logger.info(`Project updates submitted successfully. Session ID: ${payload._id || 'N/A'}`);
+        // Reset the local flag so it doesn't prompt again on restart
+        await sessionManager.saveSession({ projectUpdateRequired: false });
         return { success: true, data: result };
     } catch (err) {
         logger.error(`Failed to submit project updates: ${err.message}`);

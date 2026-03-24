@@ -9,16 +9,26 @@ async function autoStopActiveSession() {
         console.log('[AutoStopCron] No session file for today.');
         return;
     }
-    if (session.monitoringState === 'ACTIVE') {
+    if (session.monitoringState && session.monitoringState !== 'IDLE' && session.monitoringState !== 'STOPPED') {
+        const now = Date.now();
+        const sessionSeconds = session.sessionStartTime ? Math.floor((now - session.sessionStartTime) / 1000) : 0;
+        const breakSeconds = (session.accumulatedBreakSeconds || 0) + (session.accumulatedAutoBreakSeconds || 0);
+        const meetingSeconds = (session.accumulatedMeetingSeconds || 0);
+
+        // Calculate work time
+        const workSeconds = sessionSeconds - breakSeconds - meetingSeconds;
+        const hasSubstantialWork = workSeconds > 60;
+
         session.monitoringState = 'STOPPED';
         session.stopReason = 'AUTO_MIDNIGHT_STOP';
-        session.projectUpdateRequired = true;
+        session.projectUpdateRequired = hasSubstantialWork;
+
         await sessionManager.saveSession(session);
         // Clean up any running intervals
         stopMonitoring();
-        console.log('[AutoStopCron] Active session stopped at midnight.');
+        console.log(`[AutoStopCron] Session stopped at midnight. WorkSeconds: ${workSeconds}. RequiredUpdate: ${hasSubstantialWork}`);
     } else {
-        console.log('[AutoStopCron] No active session to stop.');
+        console.log('[AutoStopCron] No active/break session to stop.');
     }
 }
 

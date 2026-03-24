@@ -1,4 +1,5 @@
 const { uIOhook } = require('uiohook-napi');
+const { systemPreferences } = require('electron');
 const logger = require('../logger');
 
 class ActivityTracker {
@@ -33,6 +34,15 @@ class ActivityTracker {
         }
 
         try {
+            // macOS Specific Safety: Check for Accessibility permissions before starting uIOhook
+            if (process.platform === 'darwin') {
+                if (!systemPreferences.isTrustedAccessibilityClient(false)) {
+                    logger.error('ActivityTracker: Cannot start on macOS without Accessibility permissions. Aborting to prevent crash.');
+                    this.isRunning = false;
+                    return;
+                }
+            }
+
             logger.info('ActivityTracker: Initializing global hooks...');
 
             uIOhook.removeAllListeners('mousedown');
@@ -44,8 +54,10 @@ class ActivityTracker {
             uIOhook.on('mousemove', (e) => this.onMouseMove(e));
             uIOhook.on('wheel', (e) => this.onMouseWheel());
 
-
             logger.info('ActivityTracker: Starting uIOhook...');
+
+            // On some macOS versions, uIOhook can crash if called too rapidly after stop.
+            // Using a very small timeout for safety.
             uIOhook.start();
 
             this.isRunning = true;

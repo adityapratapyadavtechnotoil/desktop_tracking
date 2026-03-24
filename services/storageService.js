@@ -5,7 +5,19 @@ const logger = require('../logger');
 
 class StorageService {
     constructor() {
-        this.basePath = app && app.getPath ? app.getPath('userData') : process.cwd();
+        if (app && app.getPath) {
+            this.basePath = app.getPath('userData');
+        } else {
+            // Fallback for Node.js environment (e.g. cron job)
+            const appName = 'electron-screenshot-uploader';
+            if (process.platform === 'win32') {
+                this.basePath = path.join(process.env.APPDATA, appName);
+            } else if (process.platform === 'darwin') {
+                this.basePath = path.join(process.env.HOME, 'Library', 'Application Support', appName);
+            } else {
+                this.basePath = path.join(process.env.HOME, '.config', appName);
+            }
+        }
     }
 
     async save(filename, data) {
