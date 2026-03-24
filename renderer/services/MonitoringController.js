@@ -38,13 +38,13 @@ class MonitoringController {
 
         // Check for pending updates before starting
         const pendingResult = await window.electronAPI.checkPendingUpdates();
-        
+
         if (pendingResult.success && pendingResult.hasPending) {
             // Extract first pending session with projects
             const pendingData = pendingResult.data.pendingUpdates[0];
             this.pendingSessionId = pendingData._id;
             this.pendingDate = pendingData.date;
-            
+
             const projects = pendingData.assignProjects || [];
             if (projects.length > 0) {
                 // Format projects with date info for modal
@@ -53,7 +53,7 @@ class MonitoringController {
                     name: p.name,
                     date: pendingData.date  // Add the date to each project
                 }));
-                
+
                 window.StopMonitoringModal.show(projectsWithDate, {
                     title: `Previous Session Updates Required (${pendingData.date})`,
                     isMandatory: true,
@@ -82,7 +82,9 @@ class MonitoringController {
         try {
             await window.electronAPI.pauseMonitoring(type);
             this.state = (type === 'auto_break' ? MonitoringState.AUTO_BREAK : MonitoringState.ON_BREAK);
-            this.startBreakTimer(null, 0, this.state); // null start time will use now, but we backdate in main.js
+            const stats = await window.electronAPI.getSessionStats();
+            const accumulated = (type === 'auto_break' ? (stats.accumulatedAutoBreakSeconds || 0) : (stats.accumulatedBreakSeconds || 0));
+            this.startBreakTimer(stats.breakStartTime, accumulated, this.state);
             this.notifyUI();
         } catch (error) {
             console.error("Failed to go on break:", error);
@@ -124,7 +126,7 @@ class MonitoringController {
         try {
             // Fetch all projects for the stop modal
             const projectsResult = await window.electronAPI.getAllProjects();
-            
+
             if (projectsResult.success && projectsResult.projects && projectsResult.projects.length > 0) {
                 // Show stop modal with all projects
                 window.StopMonitoringModal.show(projectsResult.projects, {
@@ -135,7 +137,7 @@ class MonitoringController {
                 });
                 return;
             }
-            
+
             // If no projects, just stop
             await window.electronAPI.stopMonitoring();
             this.performStop();
@@ -151,7 +153,7 @@ class MonitoringController {
         try {
             // Hide modal first
             window.StopMonitoringModal.hide();
-            
+
             // For manual stop, submit projects to employee-monitor API via stopMonitoring
             await window.electronAPI.stopMonitoring(projectData);
             this.performStop();
@@ -166,7 +168,7 @@ class MonitoringController {
         try {
             // Hide modal first
             window.StopMonitoringModal.hide();
-            
+
             // User cancelled update - stop without submitting projects
             await window.electronAPI.stopMonitoring();
             this.performStop();
@@ -187,10 +189,10 @@ class MonitoringController {
                 // Clear pending state
                 this.pendingSessionId = null;
                 this.pendingDate = null;
-                
+
                 // Check if there are more pending records
                 const pendingResult = await window.electronAPI.checkPendingUpdates();
-                
+
                 if (pendingResult.success && pendingResult.hasPending) {
                     // More pending records exist - show the next one (recursively calls start)
                     console.log(`Previous updates submitted. Found ${pendingResult.data.count} more pending records...`);
@@ -198,7 +200,7 @@ class MonitoringController {
                 } else {
                     // No more pending records - all done!
                     alert("All pending updates submitted successfully. Starting monitoring now...");
-                    
+
                     // Now start monitoring after all pending updates are resolved
                     try {
                         const success = await window.electronAPI.startMonitoring();
@@ -254,8 +256,8 @@ class MonitoringController {
                 }
 
                 // Calculate break seconds
-                this.breakSeconds = stats.breakSeconds || 0;
-                this.autoBreakSeconds = stats.autoBreakSeconds || 0;
+                this.breakSeconds = stats.accumulatedBreakSeconds || 0;
+                this.autoBreakSeconds = stats.accumulatedAutoBreakSeconds || 0;
 
                 if (stats.breakStartTime) {
                     const currentDuration = Math.max(0, Math.floor((now - stats.breakStartTime) / 1000));
@@ -264,7 +266,7 @@ class MonitoringController {
                     } else {
                         this.breakSeconds += currentDuration;
                     }
-                    this.startBreakTimer(stats.breakStartTime, stats.status === 'AUTO_BREAK' ? (stats.autoBreakSeconds || 0) : (stats.breakSeconds || 0), stats.status);
+                    this.startBreakTimer(stats.breakStartTime, stats.status === 'AUTO_BREAK' ? (stats.accumulatedAutoBreakSeconds || 0) : (stats.accumulatedBreakSeconds || 0), stats.status);
                 } else {
                     this.stopBreakTimer();
                 }

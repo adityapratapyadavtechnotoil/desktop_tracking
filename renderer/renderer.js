@@ -119,9 +119,15 @@ window.electronAPI.onStatusUpdate((data) => {
 });
 
 // Sync state if it changes from Tray
-window.electronAPI.onMonitoringState((isRunning) => {
+window.electronAPI.onMonitoringState((isRunning, reason) => {
     if (!isRunning && controller.state !== 'IDLE') {
-        controller.stop();
+        // If it's an auto-stop (midnight or suspend), don't trigger the manual stop flow 
+        // that shows the modal, as the backend already marks it as pending.
+        if (reason === 'manual') {
+            controller.stop();
+        } else {
+            controller.performStop();
+        }
     } else if (isRunning && controller.state === 'IDLE') {
         controller.state = 'ACTIVE';
         controller.startSessionTimer();
@@ -168,11 +174,15 @@ async function init() {
         controller.assignedProjects = user.assignedProjects || [];
     }
 
-    const isRunning = await window.electronAPI.getMonitoringState();
-    if (isRunning) {
-        controller.state = 'ACTIVE';
+    const backendState = await window.electronAPI.getMonitoringState();
+    if (backendState && backendState !== 'IDLE' && backendState !== false) {
+        controller.state = backendState === true ? 'ACTIVE' : backendState;
         await controller.syncSession();
-        updateStateUI('ACTIVE');
+        updateStateUI(controller.state);
+
+        if (controller.state === 'AUTO_BREAK' && breakModal) {
+            breakModal.classList.add('active');
+        }
     } else {
         updateStateUI('IDLE');
         // Pending updates will be checked when user clicks START

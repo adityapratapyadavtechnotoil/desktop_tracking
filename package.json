@@ -1,6 +1,6 @@
 {
   "name": "electron-screenshot-uploader",
-  "version": "1.0.6",
+  "version": "1.0.8",
   "description": "Automatically captures and uploads screenshots to Cloudinary",
   "main": "main.js",
   "scripts": {
@@ -26,7 +26,8 @@
       "**/node_modules/uiohook-napi/**/*",
       "**/node_modules/active-win/**/*",
       "**/node_modules/active-win-win32/**/*",
-      "**/scripts/**/*"
+      "**/scripts/**/*",
+      "package.json"
     ],
     "directories": {
       "output": "dist"

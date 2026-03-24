@@ -37,16 +37,38 @@ class MacOSPermissionGuard {
 
     /**
      * Checks for Screen Recording permission (macOS 10.15+).
-     * Since there is no direct "check" API that doesn't trigger a prompt, 
-     * we usually rely on the first capture attempt or a specialized helper.
+     * Uses desktopCapturer.getSources as a reliable check.
      */
     async checkScreenRecording() {
-        if (!this.isMac) return true;
+        if (!process.platform === 'darwin') return true;
 
-        // Electron doesn't have a direct boolean check for screen recording without triggering prompt.
-        // A common trick is to check if we can get a window title or a small capture.
-        // For now, we'll inform the user that it's required for screenshots.
-        return true;
+        try {
+            const { desktopCapturer } = require('electron');
+            const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } });
+
+            // If we have sources, check if any have a name (missing permission often results in empty names or no sources)
+            // On newer macOS, getSources might return sources but with empty thumbnails or generic names.
+            // A more reliable check is if we can get ANY source.
+            const hasPermission = sources && sources.length > 0;
+
+            if (!hasPermission) {
+                logger.warn('MacOSPermissionGuard: Screen Recording permission is MISSING.');
+            } else {
+                logger.info('MacOSPermissionGuard: Screen Recording permission is granted.');
+            }
+            return hasPermission;
+        } catch (err) {
+            logger.error(`MacOSPermissionGuard: Screen Recording check failed: ${err.message}`);
+            return false;
+        }
+    }
+
+    /**
+     * Guides the user to the Screen Recording settings.
+     */
+    openScreenRecordingSettings() {
+        if (!this.isMac) return;
+        shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
     }
 
     /**
@@ -56,20 +78,37 @@ class MacOSPermissionGuard {
         if (!this.isMac) return true;
 
         const hasAccessibility = this.checkAccessibility(false);
+        const hasScreenRecording = await this.checkScreenRecording();
 
-        if (!hasAccessibility) {
+        if (!hasAccessibility || !hasScreenRecording) {
+            const missing = [];
+            if (!hasAccessibility) missing.push('Accessibility');
+            if (!hasScreenRecording) missing.push('Screen Recording');
+
             const { response } = await dialog.showMessageBox({
                 type: 'warning',
                 title: 'Permissions Required',
-                message: 'TrackDesk requires Accessibility permissions to track active applications and idle time correctly.',
-                detail: 'Please click "Open Settings" and enable TrackDesk in the Accessibility list.',
-                buttons: ['Open Settings', 'Later'],
+                message: `TrackDesk requires ${missing.join(' and ')} permissions to function correctly on macOS.`,
+                detail: `Without these permissions, the app cannot track active applications, idle time, or capture screenshots properly.\n\nIf you have already granted these permissions, please try toggling them OFF and ON again in System Settings, or restart the app.`,
+                buttons: ['Open Settings', 'Later', 'Troubleshoot (Reset)'],
                 defaultId: 0
             });
 
             if (response === 0) {
-                this.openAccessibilitySettings();
-                // Optionally quit or stay open
+                if (!hasAccessibility) this.openAccessibilitySettings();
+                else if (!hasScreenRecording) this.openScreenRecordingSettings();
+                return false;
+            } else if (response === 2) {
+                const { spawn } = require('child_process');
+                missing.forEach(perm => {
+                    const tccService = perm === 'Accessibility' ? 'Accessibility' : 'ScreenCapture';
+                    logger.info(`Attempting to reset TCC for ${tccService}...`);
+                    spawn('tccutil', ['reset', tccService, 'com.electron.trackdesk']);
+                });
+                dialog.showMessageBox({
+                    message: 'Permissions have been reset for the app. Please restart TrackDesk and grant permissions again when prompted.',
+                    buttons: ['OK']
+                });
                 return false;
             }
         }

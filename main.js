@@ -217,7 +217,7 @@ function updateTrayMenu() {
                     activityTracker.start(); // Ensure tracker starts
                     activityTracker.resetContinuousIdle();
                     scheduler.startMonitoring(mainWindow, currentUser, getSessionData);
-                    mainWindow.webContents.send('monitoring-state', true);
+                    mainWindow.webContents.send('monitoring-state', true, 'manual');
                 }
             }
         },
@@ -225,7 +225,7 @@ function updateTrayMenu() {
             label: 'Stop Monitoring',
             click: () => {
                 scheduler.stopMonitoring();
-                mainWindow.webContents.send('monitoring-state', false);
+                mainWindow.webContents.send('monitoring-state', false, 'manual');
             }
         },
         { type: 'separator' },
@@ -280,7 +280,10 @@ function createTray() {
 app.whenReady().then(async () => {
     // Audit permissions on macOS
     if (process.platform === 'darwin') {
-        await macPermissionGuard.auditPermissions();
+        const allowed = await macPermissionGuard.auditPermissions();
+        if (!allowed) {
+            logger.warn('Initial permission audit failed. App may have limited functionality.');
+        }
     }
 
     createWindow();
@@ -289,8 +292,33 @@ app.whenReady().then(async () => {
 
     // Power Monitoring (Sleep/Shutdown)
     powerMonitor.on('suspend', () => {
-        logger.info('System is suspending. Stopping monitoring...');
-        internalStopMonitoring(null);
+        logger.info(`System is suspending. Current state: ${monitoringState}`);
+        if (monitoringState === 'ACTIVE') {
+            logger.info('Sending auto-break signal due to system suspend...');
+
+            monitoringState = 'AUTO_BREAK';
+            breakStartTime = Date.now();
+
+            scheduler.sendMonitoringReport(mainWindow, currentUser, getSessionData, null, null, {
+                breakType: 'auto_break',
+                idleThreshold: 0,
+                idleTimeAtTrigger: 0
+            });
+
+            scheduler.stopMonitoring();
+            activityTracker.stop();
+            monitoringWorker.stop();
+            sessionManager.saveSession(getSessionData());
+
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send('monitoring-state', false);
+                mainWindow.webContents.send('monitoring-state-auto', 'ON_BREAK');
+            }
+        } else if (monitoringState === 'ON_BREAK' || monitoringState === 'AUTO_BREAK') {
+            logger.info('Session already on break. Suspend ignored.');
+        } else {
+            logger.info('Session not active. Suspend ignored.');
+        }
     });
 
     powerMonitor.on('shutdown', () => {
@@ -322,10 +350,19 @@ app.on('activate', () => {
 });
 
 // IPC Events
-ipcMain.handle('start-monitoring', () => {
+ipcMain.handle('start-monitoring', async () => {
     if (!currentUser) {
         logger.error('Monitoring failed to start: User not authenticated');
         return false;
+    }
+
+    if (process.platform === 'darwin') {
+        const hasAccess = macPermissionGuard.checkAccessibility(false);
+        const hasScreen = await macPermissionGuard.checkScreenRecording();
+        if (!hasAccess || !hasScreen) {
+            const allowed = await macPermissionGuard.auditPermissions();
+            if (!allowed) return false;
+        }
     }
 
     activityTracker.start();
@@ -397,21 +434,25 @@ ipcMain.handle('start-meeting', () => {
 
 ipcMain.handle('pause-monitoring', (event, breakType) => {
     const type = breakType || 'break';
-    monitoringState = (type === 'auto_break' ? 'AUTO_BREAK' : 'ON_BREAK');
+    const newState = (type === 'auto_break' ? 'AUTO_BREAK' : 'ON_BREAK');
 
-    // For auto-break, we backdate the start time to include the idle period
-    if (type === 'auto_break') {
-        breakStartTime = Date.now() - (120 * 1000);
-    } else {
-        breakStartTime = Date.now();
+    // Only set the breakStartTime if we are not already in this state
+    if (monitoringState !== newState) {
+        monitoringState = newState;
+        // For auto-break, we backdate the start time to include the idle period
+        if (type === 'auto_break') {
+            breakStartTime = Date.now() - (120 * 1000);
+        } else {
+            breakStartTime = Date.now();
+        }
+
+        // Immediate report for pause state before stopping trackers
+        scheduler.sendMonitoringReport(mainWindow, currentUser, getSessionData, null, null, {
+            breakType: type,
+            idleThreshold: type === 'auto_break' ? 120 : null,
+            idleTimeAtTrigger: type === 'auto_break' ? 120 : null
+        });
     }
-
-    // Immediate report for pause state before stopping trackers
-    scheduler.sendMonitoringReport(mainWindow, currentUser, getSessionData, null, null, {
-        breakType: type,
-        idleThreshold: type === 'auto_break' ? 120 : null,
-        idleTimeAtTrigger: type === 'auto_break' ? 120 : null
-    });
 
     scheduler.stopMonitoring();
     activityTracker.stop();
@@ -665,7 +706,7 @@ async function internalStopMonitoring(projectData, skipFinalReport = false, isMi
     await sessionManager.resetMonitoringState();
 
     if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('monitoring-state', false);
+        mainWindow.webContents.send('monitoring-state', false, isMidnightStop ? 'midnight' : 'auto');
     }
 
     // NEW: Auto-close app after midnight stop
@@ -719,7 +760,7 @@ ipcMain.handle('stop-monitoring', (event, projectData) => {
 });
 
 ipcMain.handle('get-monitoring-state', () => {
-    return scheduler.isMonitoring();
+    return monitoringState;
 });
 
 ipcMain.handle('get-session-stats', () => {
@@ -729,7 +770,9 @@ ipcMain.handle('get-session-stats', () => {
         breakStartTime,
         meetingStartTime,
         accumulatedBreakSeconds,
+        accumulatedAutoBreakSeconds,
         accumulatedMeetingSeconds,
+        status: monitoringState,
         currentTime: now
     };
 });
@@ -774,4 +817,23 @@ ipcMain.handle('api:submit-project-updates', async (event, payload) => {
         logger.error(`Failed to submit project updates: ${err.message}`);
         return { success: false, error: err.message };
     }
+});
+
+// macOS Permission API
+ipcMain.handle('api:check-permissions', async () => {
+    if (process.platform !== 'darwin') return { success: true, accessibility: true, screenRecording: true };
+
+    const accessibility = macPermissionGuard.checkAccessibility(false);
+    const screenRecording = await macPermissionGuard.checkScreenRecording();
+
+    return {
+        success: true,
+        accessibility,
+        screenRecording
+    };
+});
+
+ipcMain.handle('api:request-permissions', async () => {
+    if (process.platform !== 'darwin') return true;
+    return await macPermissionGuard.auditPermissions();
 });
