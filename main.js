@@ -24,8 +24,26 @@ const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
     console.log('Another instance is already running. Focusing that instance and exiting...');
     app.quit();
-    return; // Stop execution of this script
+    process.exit(0);
 }
+
+app.on('before-quit', () => {
+    isQuitting = true;
+    if (tray) {
+        tray.destroy();
+        tray = null;
+    }
+
+    // Stop all background activities to ensure clean exit
+    try {
+        if (scheduler && typeof scheduler.stopMonitoring === 'function') scheduler.stopMonitoring();
+        if (activityTracker && typeof activityTracker.stop === 'function') activityTracker.stop();
+        if (monitoringWorker && typeof monitoringWorker.stop === 'function') monitoringWorker.stop();
+        if (sessionSaveInterval) clearInterval(sessionSaveInterval);
+    } catch (err) {
+        // Silently fail during exit cleanup
+    }
+});
 
 app.on('second-instance', (event, commandLine, workingDirectory) => {
     // Someone tried to run a second instance, we should focus our window.
@@ -116,10 +134,14 @@ function createWindow() {
     // mainWindow.webContents.openDevTools();
 
     mainWindow.on('close', (event) => {
-        if (!isQuitting) {
+        if (!isQuitting && (monitoringState === 'ACTIVE' || monitoringState === 'ON_BREAK' || monitoringState === 'IN_MEETING' || monitoringState === 'AUTO_BREAK')) {
             event.preventDefault();
             mainWindow.hide();
         }
+    });
+
+    mainWindow.on('closed', () => {
+        mainWindow = null;
     });
 
     checkAutoLogin();
@@ -205,9 +227,11 @@ async function checkAutoLogin() {
         reportQueue.init();
 
         // CRITICAL: Don't auto-start if there's a pending project update
-        if (monitoringState === 'ACTIVE' && !projectUpdateRequired) {
-            scheduler.startMonitoring(mainWindow, currentUser, getSessionData);
-            monitoringWorker.start();
+        if (!projectUpdateRequired && (monitoringState === 'ACTIVE' || monitoringState === 'ON_BREAK' || monitoringState === 'AUTO_BREAK' || monitoringState === 'IN_MEETING')) {
+            if (monitoringState === 'ACTIVE') {
+                scheduler.startMonitoring(mainWindow, currentUser, getSessionData);
+                monitoringWorker.start();
+            }
 
             if (sessionSaveInterval) clearInterval(sessionSaveInterval);
             sessionSaveInterval = setInterval(() => {
@@ -693,65 +717,78 @@ ipcMain.handle('api:submit-pending-updates', async (event, payload) => {
     }
 });
 
+let isStopping = false;
+
 async function internalStopMonitoring(projectData, skipFinalReport = false, isMidnightStop = false) {
-    if (monitoringState === 'IDLE') return false;
+    if (monitoringState === 'IDLE' || isStopping) return false;
+    isStopping = true;
+
+    // Cache current state for the final report before we reset everything
+    const finalSessionData = getSessionData();
+    const currentStateBeforeStop = monitoringState;
 
     // Calculate effective work time to avoid nagging for empty/break sessions
-    const stats = getSessionData();
+    const stats = finalSessionData;
     const workSeconds = stats.sessionSeconds - (stats.breakSeconds || 0) - (stats.autoBreakSeconds || 0) - (stats.meetingSeconds || 0);
     const hasSubstantialWork = workSeconds > 60; // More than 1 minute of work
     const projectUpdateRequired = isMidnightStop && hasSubstantialWork;
 
-    logger.info(`Stopping monitoring (Manual/Auto). Status: ${monitoringState}. IsMidnightStop: ${isMidnightStop}. WorkSeconds: ${workSeconds}. RequiredUpdate: ${projectUpdateRequired}`);
+    logger.info(`Stopping monitoring (Manual/Auto). Status: ${currentStateBeforeStop}. IsMidnightStop: ${isMidnightStop}. WorkSeconds: ${workSeconds}. RequiredUpdate: ${projectUpdateRequired}`);
 
-    // Immediate report for IDLE/STOP state before resetting trackers
-    if (!skipFinalReport) {
-        // Pass projectUpdateRequired flag to API if midnight stop and work was done
-        // Use await to ensure report is sent (or enqueued) before app exit
-        await scheduler.sendMonitoringReport(mainWindow, currentUser, getSessionData, null, projectData, {
-            isFinal: true,
-            projectUpdateRequired: projectUpdateRequired
-        });
-    }
-
-    scheduler.stopMonitoring();
-    activityTracker.stop();
-    monitoringWorker.stop();
-
-    if (sessionSaveInterval) clearInterval(sessionSaveInterval);
-    sessionSaveInterval = null;
-
-    // Reset live session state
-    sessionStartTime = null;
-    accumulatedBreakSeconds = 0;
-    accumulatedAutoBreakSeconds = 0;
-    breakStartTime = null;
-    accumulatedMeetingSeconds = 0;
-    meetingStartTime = null;
+    // Set state to IDLE early to prevent any other intervals (scheduler, midnight check) from re-triggering
     monitoringState = 'IDLE';
 
-    // Reset local session state without logging out
-    if (projectUpdateRequired) {
-        // Specifically for midnight stop, we MUST ensure the flag is set in regional state before reset
-        await sessionManager.saveSession({
-            projectUpdateRequired: true,
-            monitoringState: 'IDLE'
-        });
-    }
+    try {
+        // Immediate report for IDLE/STOP state before resetting trackers
+        if (!skipFinalReport) {
+            // Pass projectUpdateRequired flag to API if midnight stop and work was done
+            // Use await to ensure report is sent (or enqueued) before app exit
+            await scheduler.sendMonitoringReport(mainWindow, currentUser, () => finalSessionData, null, projectData, {
+                isFinal: true,
+                projectUpdateRequired: projectUpdateRequired
+            });
+        }
 
-    await sessionManager.resetMonitoringState();
+        scheduler.stopMonitoring();
+        activityTracker.stop();
+        monitoringWorker.stop();
 
-    if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('monitoring-state', false, isMidnightStop ? 'midnight' : 'auto');
-    }
+        if (sessionSaveInterval) clearInterval(sessionSaveInterval);
+        sessionSaveInterval = null;
 
-    // NEW: Auto-close app after midnight stop
-    if (isMidnightStop) {
-        logger.info('Exiting app after midnight auto-stop.');
-        // Small delay to ensure any remaining logs/IPC are processed
-        setTimeout(() => {
-            app.quit();
-        }, 1000);
+        // Reset live session state
+        sessionStartTime = null;
+        accumulatedBreakSeconds = 0;
+        accumulatedAutoBreakSeconds = 0;
+        breakStartTime = null;
+        accumulatedMeetingSeconds = 0;
+        meetingStartTime = null;
+
+        // Reset local session state without logging out
+        if (projectUpdateRequired) {
+            // Specifically for midnight stop, we MUST ensure the flag is set in regional state before reset
+            await sessionManager.saveSession({
+                projectUpdateRequired: true,
+                monitoringState: 'IDLE'
+            });
+        }
+
+        await sessionManager.resetMonitoringState();
+
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('monitoring-state', false, isMidnightStop ? 'midnight' : 'auto');
+        }
+
+        // NEW: Auto-close app after midnight stop
+        if (isMidnightStop) {
+            logger.info('Exiting app after midnight auto-stop.');
+            // Small delay to ensure any remaining logs/IPC are processed
+            setTimeout(() => {
+                app.quit();
+            }, 1000);
+        }
+    } finally {
+        isStopping = false;
     }
 
     return false;

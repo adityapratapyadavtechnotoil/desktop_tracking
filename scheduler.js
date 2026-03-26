@@ -96,7 +96,7 @@ function startMonitoring(mainWindow, user, getSessionData) {
         // Skip check if not active or within 30-second grace period after start/resume
         if (stats.status !== 'ACTIVE' || elapsedSinceStart < 30) return;
 
-        if (activityTracker.continuousIdleSeconds >= 900) { // 900 seconds = 15 minutes
+        if (activityTracker.continuousIdleSeconds >= 600) { // 600 seconds = 10 minutes
             logger.info(`Auto-break triggered: 15 minutes idle (Current: ${activityTracker.continuousIdleSeconds}s)`);
 
             // Focus and show window reliably

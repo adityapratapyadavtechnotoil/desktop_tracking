@@ -2,6 +2,7 @@ class StopMonitoringModal {
     constructor() {
         this.overlay = null;
         this.onCancel = null;
+        this.onSkip = null;
         this.onSubmit = null;
         this.cards = [];
         this.createModal();
@@ -54,11 +55,14 @@ class StopMonitoringModal {
                 Please provide update and hours for all projects.
             </div>
 
-            <div style="padding: 24px; background: rgba(0,0,0,0.2); border-top: 1px solid rgba(255, 255, 255, 0.1); display: flex; justify-content: flex-end; gap: 16px;">
-                <button id="p-modal-cancel" style="width: auto; height: 48px; padding: 0 24px; background: transparent; border: 1px solid rgba(255,255,255,0.2); border-radius: 12px; color: #94a3b8; font-weight: 600; font-size: 15px; cursor: pointer; transition: all 0.3s ease;">
+            <div style="padding: 24px; background: rgba(0,0,0,0.2); border-top: 1px solid rgba(255, 255, 255, 0.1); display: flex; justify-content: flex-end; gap: 12px; flex-wrap: wrap;">
+                <button id="p-modal-cancel" style="width: auto; height: 44px; padding: 0 20px; background: transparent; border: 1px solid rgba(255,255,255,0.2); border-radius: 12px; color: #94a3b8; font-weight: 600; font-size: 14px; cursor: pointer; transition: all 0.3s ease;">
                     Cancel
                 </button>
-                <button id="p-modal-submit" style="width: auto; height: 48px; padding: 0 28px; background: linear-gradient(135deg, var(--primary), #003756); color: white; border: none; border-radius: 12px; font-weight: 700; font-size: 15px; cursor: pointer; box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3); transition: all 0.3s ease;">
+                <button id="p-modal-skip" style="width: auto; height: 44px; padding: 0 20px; background: rgba(51, 65, 85, 0.5); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; color: #cbd5e1; font-weight: 600; font-size: 14px; cursor: pointer; transition: all 0.3s ease;">
+                    Stop without Update
+                </button>
+                <button id="p-modal-submit" style="width: auto; height: 44px; padding: 0 24px; background: linear-gradient(135deg, var(--primary), #003756); color: white; border: none; border-radius: 12px; font-weight: 700; font-size: 14px; cursor: pointer; box-shadow: 0 8px 12px -3px rgba(0, 0, 0, 0.3); transition: all 0.3s ease;">
                     Submit & Stop
                 </button>
             </div>
@@ -69,10 +73,12 @@ class StopMonitoringModal {
 
         this.overlay.querySelector('#p-modal-cancel').onclick = () => this.hide();
         this.overlay.querySelector('#p-modal-submit').onclick = () => this.handleSubmit();
+        this.overlay.querySelector('#p-modal-skip').onclick = () => this.handleSkip();
     }
 
     show(projects, options) {
         this.onCancel = options.onCancel;
+        this.onSkip = options.onSkip;
         this.onSubmit = options.onSubmit;
 
         // Update Title
@@ -81,10 +87,14 @@ class StopMonitoringModal {
 
         // Handle Mandatory state (hide cancel button)
         const cancelBtn = this.overlay.querySelector('#p-modal-cancel');
+        const skipBtn = this.overlay.querySelector('#p-modal-skip');
+
         if (options.isMandatory) {
             cancelBtn.style.display = 'none';
+            skipBtn.style.display = 'none';
         } else {
             cancelBtn.style.display = 'block';
+            skipBtn.style.display = 'block';
         }
 
         const container = this.overlay.querySelector('#project-list-container');
@@ -129,6 +139,13 @@ class StopMonitoringModal {
 
         if (this.onSubmit) {
             this.onSubmit(projectData);
+            this.overlay.style.display = 'none';
+        }
+    }
+
+    handleSkip() {
+        if (this.onSkip) {
+            this.onSkip();
             this.overlay.style.display = 'none';
         }
     }

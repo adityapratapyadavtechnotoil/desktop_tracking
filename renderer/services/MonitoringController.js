@@ -97,7 +97,8 @@ class MonitoringController {
         try {
             await window.electronAPI.startMeeting();
             this.state = MonitoringState.IN_MEETING;
-            this.startMeetingTimer();
+            this.stopBreakTimer();
+            this.startMeetingTimer(Date.now(), this.meetingSeconds);
             this.notifyUI();
         } catch (error) {
             console.error("Failed to start meeting:", error);
@@ -132,7 +133,8 @@ class MonitoringController {
                     title: "Project Work Update",
                     isMandatory: false,
                     onSubmit: (projectData) => this.submitStopWithProjects(projectData),
-                    onCancel: () => this.performStopWithoutUpdate()
+                    onSkip: () => this.performStopWithoutUpdate(),
+                    onCancel: () => { /* Just abort the stop request, do nothing */ }
                 });
                 return;
             }
@@ -271,10 +273,9 @@ class MonitoringController {
                 }
 
                 // Calculate meeting seconds
-                this.meetingSeconds = stats.meetingSeconds || 0;
+                this.meetingSeconds = stats.accumulatedMeetingSeconds || 0;
                 if (stats.meetingStartTime) {
-                    this.meetingSeconds += Math.max(0, Math.floor((now - stats.meetingStartTime) / 1000));
-                    this.startMeetingTimer(stats.meetingStartTime, stats.meetingSeconds || 0);
+                    this.startMeetingTimer(stats.meetingStartTime, this.meetingSeconds);
                 } else {
                     this.stopMeetingTimer();
                 }
