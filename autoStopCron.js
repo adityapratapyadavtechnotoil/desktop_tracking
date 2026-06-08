@@ -2,6 +2,7 @@
 const cron = require('node-cron');
 const sessionManager = require('./services/sessionManager');
 const { stopMonitoring } = require('./scheduler');
+const { cleanupOldAssetsCloudinary } = require('./cloudinaryService');
 
 async function autoStopActiveSession() {
     const session = await sessionManager.getRawSession();
@@ -32,10 +33,10 @@ async function autoStopActiveSession() {
     }
 }
 
-// Schedule to run every day at 00:00 (midnight)
-cron.schedule('0 0 * * *', () => {
-    console.log('[AutoStopCron] Running midnight job...');
-    autoStopActiveSession().catch(err => console.error('[AutoStopCron] Error:', err));
+// Schedule weekly Cloudinary cleanup: Sundays at 3:00 AM
+cron.schedule('0 3 * * 0', () => {
+    console.log('[AutoStopCron] Running weekly Cloudinary cleanup...');
+    cleanupOldAssetsCloudinary(7).catch(err => console.error('[CleanupCron] Error:', err));
 });
 
 module.exports = { autoStopActiveSession };

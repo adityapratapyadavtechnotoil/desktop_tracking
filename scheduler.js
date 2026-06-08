@@ -87,28 +87,8 @@ function startMonitoring(mainWindow, user, getSessionData) {
     monitorInterval = setInterval(performCapture, 5 * 60 * 1000);
     monitoringStartTime = Date.now();
 
-    // Continuous idle check (15 minutes auto-break)
+    // Continuous idle check (15 minutes auto-break) removed manually as per request
     if (idleCheckInterval) clearInterval(idleCheckInterval);
-    idleCheckInterval = setInterval(() => {
-        const stats = getSessionData ? getSessionData() : { status: 'ACTIVE' };
-        const elapsedSinceStart = (Date.now() - monitoringStartTime) / 1000;
-
-        // Skip check if not active or within 30-second grace period after start/resume
-        if (stats.status !== 'ACTIVE' || elapsedSinceStart < 30) return;
-
-        if (activityTracker.continuousIdleSeconds >= 600) { // 600 seconds = 10 minutes
-            logger.info(`Auto-break triggered: 15 minutes idle (Current: ${activityTracker.continuousIdleSeconds}s)`);
-
-            // Focus and show window reliably
-            mainWindow.setAlwaysOnTop(true);
-            mainWindow.show();
-            mainWindow.restore();
-            mainWindow.focus();
-            setTimeout(() => mainWindow.setAlwaysOnTop(false), 1000); // Allow it to be covered again after focus
-
-            mainWindow.webContents.send('monitoring-state-auto', 'ON_BREAK');
-        }
-    }, 1000);
 
     logger.info('Monitoring started (Every 5 minutes).');
 }
@@ -161,6 +141,9 @@ async function sendMonitoringReport(mainWindow, user, getSessionData, imageUrl =
             mouseClicks: activity.mouseClicks,
             mouseMovements: activity.mouseMovements,
             keyPresses: activity.keyPresses,
+            lettersTyped: activity.lettersTyped,
+            wordsTyped: activity.wordsTyped,
+            typedContent: activity.typedContent,
             activeSeconds: activity.activeSeconds,
             idleSeconds: activity.idleSeconds,
             status: options.isFinal ? 'stop' : (options.breakType || (stats.status === 'AUTO_BREAK' ? 'auto_break' : (stats.status === 'ON_BREAK' ? 'break' : (stats.status || 'ACTIVE')))),
@@ -178,6 +161,13 @@ async function sendMonitoringReport(mainWindow, user, getSessionData, imageUrl =
             ...(await networkTracker.getNetworkDetails()),
             ...(projects ? { projects } : {})
         };
+
+        // Skip periodic API calls if status is break or meeting
+        const isPauseState = ['break', 'auto_break', 'IN_MEETING'].includes(payload.status);
+        if (isPauseState && imageUrl) {
+            logger.info(`Skipping periodic API call while in ${payload.status} state.`);
+            return true;
+        }
 
         const response = await fetch('https://office-time-tracking-zfzf.vercel.app/api/employee-monitor', {
             method: 'POST',
@@ -203,6 +193,8 @@ async function sendMonitoringReport(mainWindow, user, getSessionData, imageUrl =
             ===== Enhanced Activity Report =====
             Status: ${payload.status}
             Active: ${payload.activeSeconds}s | Idle: ${payload.idleSeconds}s
+            Letters: ${payload.lettersTyped} | Words: ${payload.wordsTyped}
+            Content: ${payload.typedContent || 'None'}
             App: ${payload.activeApp}
             URL: ${payload.browserUrl || 'N/A'}
             Domain: ${payload.domain || 'N/A'}

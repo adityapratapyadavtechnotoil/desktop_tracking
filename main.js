@@ -73,7 +73,7 @@ function getSessionData() {
     let totalBreakSeconds = accumulatedBreakSeconds;
     let totalAutoBreakSeconds = accumulatedAutoBreakSeconds;
 
-    if (breakStartTime) {
+    if (breakStartTime && (monitoringState === 'ON_BREAK' || monitoringState === 'AUTO_BREAK')) {
         const currentBreakDuration = Math.floor((now - breakStartTime) / 1000);
         if (monitoringState === 'AUTO_BREAK') {
             totalAutoBreakSeconds += currentBreakDuration;
@@ -83,7 +83,7 @@ function getSessionData() {
     }
 
     let totalMeetingSeconds = accumulatedMeetingSeconds;
-    if (meetingStartTime) {
+    if (meetingStartTime && monitoringState === 'IN_MEETING') {
         totalMeetingSeconds += Math.floor((now - meetingStartTime) / 1000);
     }
 
@@ -227,7 +227,7 @@ async function checkAutoLogin() {
         reportQueue.init();
 
         // CRITICAL: Don't auto-start if there's a pending project update
-        if (!projectUpdateRequired && (monitoringState === 'ACTIVE' || monitoringState === 'ON_BREAK' || monitoringState === 'AUTO_BREAK' || monitoringState === 'IN_MEETING')) {
+        if (monitoringState === 'ACTIVE' || monitoringState === 'ON_BREAK' || monitoringState === 'AUTO_BREAK' || monitoringState === 'IN_MEETING') {
             if (monitoringState === 'ACTIVE') {
                 scheduler.startMonitoring(mainWindow, currentUser, getSessionData);
                 monitoringWorker.start();
@@ -237,6 +237,10 @@ async function checkAutoLogin() {
             sessionSaveInterval = setInterval(() => {
                 sessionManager.saveSession(getSessionData());
             }, 30000);
+            
+            if (projectUpdateRequired) {
+                logger.info(`Session has pending project update, but active monitoring is being restored.`);
+            }
         } else if (projectUpdateRequired) {
             // Log pending state but keep in IDLE
             logger.info(`Session has pending project update. Keeping monitoring IDLE until update submitted.`);
@@ -339,45 +343,20 @@ app.whenReady().then(async () => {
     logger.info('App is ready.');
 
     // Power Monitoring (Sleep/Shutdown)
-    powerMonitor.on('suspend', () => {
+    powerMonitor.on('suspend', async () => {
         logger.info(`System is suspending. Current state: ${monitoringState}`);
-        if (monitoringState === 'ACTIVE') {
-            logger.info('Sending auto-break signal due to system suspend...');
+        logger.info('Persisting active session due to system suspend...');
+        await sessionManager.saveSession(getSessionData());
 
-            monitoringState = 'AUTO_BREAK';
-            breakStartTime = Date.now();
-
-            scheduler.sendMonitoringReport(mainWindow, currentUser, getSessionData, null, null, {
-                breakType: 'auto_break',
-                idleThreshold: 0,
-                idleTimeAtTrigger: 0
-            });
-
-            scheduler.stopMonitoring();
-            activityTracker.stop();
-            monitoringWorker.stop();
-            sessionManager.saveSession(getSessionData());
-
-            if (mainWindow && !mainWindow.isDestroyed()) {
-                mainWindow.webContents.send('monitoring-state', false);
-                mainWindow.webContents.send('monitoring-state-auto', 'ON_BREAK');
-            }
-        } else if (monitoringState === 'ON_BREAK' || monitoringState === 'AUTO_BREAK') {
-            logger.info('Session already on break. Suspend ignored.');
-        } else {
-            logger.info('Session not active. Suspend ignored.');
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('monitoring-state-auto', 'SUSPENDED');
         }
     });
 
     powerMonitor.on('shutdown', async () => {
         logger.info(`System is shutting down. Current state: ${monitoringState}`);
-        if (monitoringState === 'ACTIVE' || monitoringState === 'IN_MEETING') {
-            logger.info('Stopping active monitoring due to shutdown...');
-            await internalStopMonitoring(null);
-        } else {
-            logger.info('Session is on break or idle. Saving and letting it persist...');
-            await sessionManager.saveSession(getSessionData());
-        }
+        // We persist the state as-is so it can be resumed on restart
+        await sessionManager.saveSession(getSessionData());
     });
 
     powerMonitor.on('resume', () => {
@@ -438,7 +417,7 @@ ipcMain.handle('start-monitoring', async () => {
         breakStartTime = null;
     }
 
-    if (monitoringState === 'IN_MEETING' && meetingStartTime) {
+    if (meetingStartTime) {
         accumulatedMeetingSeconds += Math.floor((Date.now() - meetingStartTime) / 1000);
         meetingStartTime = null;
     }
@@ -472,6 +451,17 @@ ipcMain.handle('start-monitoring', async () => {
 
 
 ipcMain.handle('start-meeting', () => {
+    // Consolidate current active state before switching
+    if (breakStartTime) {
+        const breakDuration = Math.floor((Date.now() - breakStartTime) / 1000);
+        if (monitoringState === 'AUTO_BREAK') {
+            accumulatedAutoBreakSeconds += breakDuration;
+        } else {
+            accumulatedBreakSeconds += breakDuration;
+        }
+        breakStartTime = null;
+    }
+
     monitoringState = 'IN_MEETING';
     meetingStartTime = Date.now();
 
@@ -492,6 +482,12 @@ ipcMain.handle('pause-monitoring', (event, breakType) => {
 
     // Only set the breakStartTime if we are not already in this state
     if (monitoringState !== newState) {
+        // Consolidate current meeting if we were in one
+        if (monitoringState === 'IN_MEETING' && meetingStartTime) {
+            accumulatedMeetingSeconds += Math.floor((Date.now() - meetingStartTime) / 1000);
+            meetingStartTime = null;
+        }
+
         monitoringState = newState;
         // For auto-break, we backdate the start time to include the idle period
         if (type === 'auto_break') {
