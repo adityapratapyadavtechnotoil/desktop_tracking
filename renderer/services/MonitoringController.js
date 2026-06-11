@@ -127,9 +127,17 @@ class MonitoringController {
             // Fetch all projects for the stop modal
             const projectsResult = await window.electronAPI.getAllProjects();
 
-            if (projectsResult.success && projectsResult.projects && projectsResult.projects.length > 0) {
-                // Show stop modal with all projects
-                window.StopMonitoringModal.show(projectsResult.projects, {
+            // Fallback to locally assigned projects if API fails or returns no projects
+            let projects = [];
+            if (projectsResult && projectsResult.success && projectsResult.projects && projectsResult.projects.length > 0) {
+                projects = projectsResult.projects;
+            } else if (this.assignedProjects && this.assignedProjects.length > 0) {
+                projects = this.assignedProjects;
+            }
+
+            if (projects.length > 0) {
+                // Show stop modal with projects
+                window.StopMonitoringModal.show(projects, {
                     title: "Project Work Update",
                     isMandatory: false,
                     onSubmit: (projectData) => this.submitStopWithProjects(projectData),

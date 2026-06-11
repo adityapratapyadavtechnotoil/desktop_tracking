@@ -64,7 +64,7 @@ loginForm.addEventListener('submit', async (e) => {
         });
 
         const result = await response.json();
-
+        console.log("login login", result);
         if (result.success) {
             // Handle Remember Me
             if (rememberMe) {

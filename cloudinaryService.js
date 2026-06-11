@@ -5,20 +5,25 @@ const crypto = require('crypto');
 const path = require('path');
 const storage = require('./services/storageService');
 const logger = require('./logger');
+const { fetchCloudinaryCredentials } = require('./services/cloudinaryConfigService');
 
-// Load environment variables if not already loaded
-// In some environments (like electron-builder), .env might not be automatically loaded
-require('dotenv').config();
+// Environment variables are loaded dynamically from the API, dotenv is no longer required.
 
+/*
+// Old static configuration (env based)
 cloudinary.config({
     cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
     api_key: process.env.CLOUDINARY_API_KEY,
     api_secret: process.env.CLOUDINARY_API_SECRET
 });
+*/
 
 const CACHE_FILENAME = 'cloudinary_cache.json';
 let dedupeCache = {};
+let cloudinaryInitPromise = null;
 
+/*
+// Old initializeCloudinary (sync env-based)
 async function initializeCloudinary() {
     try {
         // Load deduplication cache
@@ -32,6 +37,44 @@ async function initializeCloudinary() {
         logger.error(`Cloudinary init failed: ${err.message}`);
     }
 }
+*/
+
+function initializeCloudinary() {
+    if (cloudinaryInitPromise) return cloudinaryInitPromise;
+
+    cloudinaryInitPromise = (async () => {
+        try {
+            // Load deduplication cache
+            const savedCache = await storage.load(CACHE_FILENAME);
+            if (savedCache) {
+                dedupeCache = savedCache;
+                logger.info(`Cloudinary: Loaded dedupe cache with ${Object.keys(dedupeCache).length} entries.`);
+            }
+
+            // Fetch Cloudinary credentials from the separate config service
+            const result = await fetchCloudinaryCredentials();
+
+            if (!result || !result.success || !result.data) {
+                logger.warn(`Cloudinary Init: Could not retrieve credentials. Response: ${JSON.stringify(result)}`);
+                cloudinaryInitPromise = null;
+                return;
+            }
+
+            const { cloudName, apiKey, apiSecret } = result.data;
+            cloudinary.config({
+                cloud_name: cloudName,
+                api_key: apiKey,
+                api_secret: apiSecret
+            });
+            logger.info('Cloudinary credentials fetched and configured successfully.');
+        } catch (err) {
+            logger.error(`Cloudinary init failed: ${err.message}`);
+            cloudinaryInitPromise = null;
+        }
+    })();
+
+    return cloudinaryInitPromise;
+}
 
 /**
  * Calculates MD5 hash of a buffer for deduplication
@@ -43,7 +86,8 @@ function getBufferHash(buffer) {
 
 
 async function uploadToCloudinary(filePath, userId) {
-    if (Object.keys(dedupeCache).length === 0) await initializeCloudinary();
+    // Old: if (Object.keys(dedupeCache).length === 0) await initializeCloudinary();
+    await initializeCloudinary();
 
     try {
         // READ FILE INTO BUFFER IMMEDIATELY (EPERM Fix)
@@ -53,10 +97,10 @@ async function uploadToCloudinary(filePath, userId) {
         // SILENT DEDUPLICATION LAYER
         if (dedupeCache[fileHash]) {
             logger.info(`Cloudinary Dedupe Hit: Reusing existing asset for hash ${fileHash}`);
-            
+
             // Delete local file even on cache hit as it's no longer needed
-            try { await fs.remove(filePath); } catch (e) {}
-            
+            try { await fs.remove(filePath); } catch (e) { }
+
             return dedupeCache[fileHash];
         }
 
@@ -90,7 +134,7 @@ async function uploadToCloudinary(filePath, userId) {
                     }
 
                     logger.info(`Uploaded to Cloudinary: ${result.secure_url} (Size: ${Math.round(result.bytes / 1024)} KB)`);
-                    
+
                     const responseData = {
                         secure_url: result.secure_url,
                         public_id: result.public_id,
@@ -129,9 +173,9 @@ async function cleanupOldAssetsCloudinary(days = 30) {
         const timestamp = new Date();
         timestamp.setDate(timestamp.getDate() - days);
         const dateString = timestamp.toISOString().split('T')[0];
-        
+
         logger.info(`Cloudinary: Starting cleanup for assets older than ${days} days...`);
-        
+
         // This is a complex operation with Cloudinary API, typically requires Admin API.
         // For simplicity, we'll log it as a placeholder or implement basic search.
         const result = await cloudinary.search
@@ -145,7 +189,7 @@ async function cleanupOldAssetsCloudinary(days = 30) {
             logger.info(`Cloudinary Cleanup: Removed ${publicIds.length} old assets.`);
             return publicIds.length;
         }
-        
+
         logger.info('Cloudinary Cleanup: No old assets found.');
         return 0;
     } catch (err) {

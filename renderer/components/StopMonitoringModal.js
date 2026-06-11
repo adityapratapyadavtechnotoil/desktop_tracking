@@ -23,15 +23,17 @@ class StopMonitoringModal {
             display: none;
             align-items: center;
             justify-content: center;
-            padding: 24px;
+            padding: 16px;
+            box-sizing: border-box;
         `;
 
         const modal = document.createElement('div');
         modal.style.cssText = `
-            width: 520px;
+            width: 100%;
+            max-width: 352px;
             background: #0f172a;
             border: 1px solid rgba(255, 255, 255, 0.1);
-            border-radius: 28px;
+            border-radius: 24px;
             box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7);
             display: flex;
             flex-direction: column;
@@ -43,28 +45,30 @@ class StopMonitoringModal {
         `;
 
         modal.innerHTML = `
-            <div id="modal-title" style="padding: 24px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); font-size: 20px; font-weight: 800; color: #fff; letter-spacing: -0.02em;">
+            <div id="modal-title" style="padding: 20px 20px 16px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); font-size: 18px; font-weight: 800; color: #fff; letter-spacing: -0.02em;">
                 Project Work Update
             </div>
             
-            <div id="project-list-container" style="padding: 24px; overflow-y: auto; max-height: 420px; flex: 1; display: flex; flex-direction: column; gap: 8px; pointer-events: auto; position: relative; z-index: 2001;">
+            <div id="project-list-container" style="padding: 16px; overflow-y: auto; max-height: 240px; flex: 1; display: flex; flex-direction: column; gap: 10px; pointer-events: auto; position: relative; z-index: 2001;">
                 <!-- Project cards go here -->
             </div>
 
-            <div id="modal-error" style="padding: 0 24px; color: #f87171; font-size: 13px; font-weight: 500; display: none; margin-bottom: 12px;">
+            <div id="modal-error" style="padding: 0 16px; color: #f87171; font-size: 13px; font-weight: 500; display: none; margin-bottom: 12px;">
                 Please provide update and hours for all projects.
             </div>
 
-            <div style="padding: 24px; background: rgba(0,0,0,0.2); border-top: 1px solid rgba(255, 255, 255, 0.1); display: flex; justify-content: flex-end; gap: 12px; flex-wrap: wrap;">
-                <button id="p-modal-cancel" style="width: auto; height: 44px; padding: 0 20px; background: transparent; border: 1px solid rgba(255,255,255,0.2); border-radius: 12px; color: #94a3b8; font-weight: 600; font-size: 14px; cursor: pointer; transition: all 0.3s ease;">
-                    Cancel
-                </button>
-                <button id="p-modal-skip" style="width: auto; height: 44px; padding: 0 20px; background: rgba(51, 65, 85, 0.5); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; color: #cbd5e1; font-weight: 600; font-size: 14px; cursor: pointer; transition: all 0.3s ease;">
-                    Stop without Update
-                </button>
-                <button id="p-modal-submit" style="width: auto; height: 44px; padding: 0 24px; background: linear-gradient(135deg, var(--primary), #003756); color: white; border: none; border-radius: 12px; font-weight: 700; font-size: 14px; cursor: pointer; box-shadow: 0 8px 12px -3px rgba(0, 0, 0, 0.3); transition: all 0.3s ease;">
+            <div style="padding: 16px; background: rgba(0,0,0,0.2); border-top: 1px solid rgba(255, 255, 255, 0.1); display: flex; flex-direction: column; gap: 10px;">
+                <button id="p-modal-submit" style="width: 100%; height: 44px; background: linear-gradient(135deg, var(--primary), #003756); color: white; border: none; border-radius: 12px; font-weight: 700; font-size: 14px; cursor: pointer; box-shadow: 0 8px 12px -3px rgba(0, 0, 0, 0.3); transition: all 0.3s ease;">
                     Submit & Stop
                 </button>
+                <div id="p-modal-button-row" style="display: flex; gap: 10px; width: 100%;">
+                    <button id="p-modal-cancel" style="flex: 1; height: 40px; background: transparent; border: 1px solid rgba(255,255,255,0.2); border-radius: 12px; color: #94a3b8; font-weight: 600; font-size: 13px; cursor: pointer; transition: all 0.3s ease;">
+                        Cancel
+                    </button>
+                    <button id="p-modal-skip" style="flex: 1; height: 40px; background: rgba(51, 65, 85, 0.5); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; color: #cbd5e1; font-weight: 600; font-size: 13px; cursor: pointer; transition: all 0.3s ease;">
+                        Stop without Update
+                    </button>
+                </div>
             </div>
         `;
 
@@ -88,13 +92,16 @@ class StopMonitoringModal {
         // Handle Mandatory state (hide cancel button)
         const cancelBtn = this.overlay.querySelector('#p-modal-cancel');
         const skipBtn = this.overlay.querySelector('#p-modal-skip');
+        const buttonRow = this.overlay.querySelector('#p-modal-button-row');
 
         if (options.isMandatory) {
             cancelBtn.style.display = 'none';
             skipBtn.style.display = 'none';
+            if (buttonRow) buttonRow.style.display = 'none';
         } else {
             cancelBtn.style.display = 'block';
             skipBtn.style.display = 'block';
+            if (buttonRow) buttonRow.style.display = 'flex';
         }
 
         const container = this.overlay.querySelector('#project-list-container');

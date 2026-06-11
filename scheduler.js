@@ -169,9 +169,14 @@ async function sendMonitoringReport(mainWindow, user, getSessionData, imageUrl =
             return true;
         }
 
+        const headers = { 'Content-Type': 'application/json' };
+        if (user && user.token) {
+            headers['Cookie'] = `auth_token=${user.token}`;
+        }
+
         const response = await fetch('https://office-time-tracking-zfzf.vercel.app/api/employee-monitor', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: headers,
             body: JSON.stringify(payload)
         });
 

@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // Pending updates APIs
     checkPendingUpdates: () => ipcRenderer.invoke('api:check-pending-updates'),
     submitPendingUpdates: (payload) => ipcRenderer.invoke('api:submit-pending-updates', payload),
+    getCloudinaryCredentials: () => ipcRenderer.invoke('api:get-cloudinary-credentials'),
 
     // Stop modal projects API
     getAllProjects: () => ipcRenderer.invoke('api:get-all-projects'),

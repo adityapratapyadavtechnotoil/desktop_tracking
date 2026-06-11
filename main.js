@@ -237,7 +237,7 @@ async function checkAutoLogin() {
             sessionSaveInterval = setInterval(() => {
                 sessionManager.saveSession(getSessionData());
             }, 30000);
-            
+
             if (projectUpdateRequired) {
                 logger.info(`Session has pending project update, but active monitoring is being restored.`);
             }
@@ -527,7 +527,18 @@ ipcMain.on('auth:login-success', async (event, userData) => {
         // Silently fail cookie extraction
     }
 
-    logger.info(`User session started: ${currentUser.email}`);
+    logger.info(`User session started: ${currentUser.email}. User Data: ${JSON.stringify(userData, null, 2)}`);
+
+    // Save tenantId to a persistent local file (updated on login, never deleted on logout)
+    if (userData && userData.tenantId) {
+        try {
+            const storage = require('./services/storageService');
+            await storage.save('tenant.json', { tenantId: userData.tenantId });
+            logger.info(`Storage: Persistent tenantId updated to ${userData.tenantId}`);
+        } catch (storageErr) {
+            logger.error(`Failed to save tenantId locally: ${storageErr.message}`);
+        }
+    }
 
     // Restore or Init Session
     const savedSession = await sessionManager.loadSession(currentUser.id || currentUser._id || currentUser.userId);
@@ -617,6 +628,28 @@ ipcMain.on('minimize-app', () => {
     if (mainWindow) mainWindow.minimize();
 });
 
+// API: Get Cloudinary Credentials
+ipcMain.handle('api:get-cloudinary-credentials', async () => {
+    try {
+        const { fetchCloudinaryCredentials } = require('./services/cloudinaryConfigService');
+        return await fetchCloudinaryCredentials();
+    } catch (err) {
+        logger.error(`IPC Handler api:get-cloudinary-credentials failed: ${err.message}`);
+        return { success: false, error: err.message };
+    }
+});
+
+// Helper for authenticated HTTP requests
+async function authenticatedFetch(url, options = {}) {
+    if (!options.headers) {
+        options.headers = {};
+    }
+    if (currentUser && currentUser.token) {
+        options.headers['Cookie'] = `auth_token=${currentUser.token}`;
+    }
+    return fetch(url, options);
+}
+
 // API: Check for pending project updates
 ipcMain.handle('api:check-pending-updates', async (event) => {
     if (!currentUser) {
@@ -626,7 +659,7 @@ ipcMain.handle('api:check-pending-updates', async (event) => {
 
     try {
         const userId = currentUser.id || currentUser._id || currentUser.userId;
-        const response = await fetch(`https://office-time-tracking-zfzf.vercel.app/api/monitor/pending-updates?userId=${userId}`);
+        const response = await authenticatedFetch(`https://office-time-tracking-zfzf.vercel.app/api/monitor/pending-updates?userId=${userId}`);
         const data = await response.json();
 
         if (data.success && data.data.pendingUpdates && data.data.pendingUpdates.length > 0) {
@@ -655,7 +688,7 @@ ipcMain.handle('api:get-all-projects', async (event) => {
 
     try {
         const userId = currentUser.id || currentUser._id || currentUser.userId;
-        const response = await fetch(`https://office-time-tracking-zfzf.vercel.app/api/monitor/pending-updates?userId=${userId}`);
+        const response = await authenticatedFetch(`https://office-time-tracking-zfzf.vercel.app/api/monitor/pending-updates?userId=${userId}`);
         const data = await response.json();
 
         if (data.success && data.allProject) {
@@ -692,7 +725,7 @@ ipcMain.handle('api:submit-pending-updates', async (event, payload) => {
 
         logger.info(`Submitting project updates for session: ${payload._id}`);
 
-        const response = await fetch('https://office-time-tracking-zfzf.vercel.app/api/monitor/update-projects', {
+        const response = await authenticatedFetch('https://office-time-tracking-zfzf.vercel.app/api/monitor/update-projects', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(submitPayload)
@@ -852,7 +885,7 @@ ipcMain.handle('get-app-version', () => {
 
 ipcMain.handle('api:get-pending-updates', async (event, userId) => {
     try {
-        const response = await fetch(`https://office-time-tracking-zfzf.vercel.app/api/monitor/pending-updates?userId=${userId}`);
+        const response = await authenticatedFetch(`https://office-time-tracking-zfzf.vercel.app/api/monitor/pending-updates?userId=${userId}`);
         if (!response.ok) throw new Error(`API Error: ${response.status}`);
         const result = await response.json();
         // Return the whole data object if pendingUpdate is true
@@ -869,7 +902,7 @@ ipcMain.handle('api:get-pending-updates', async (event, userId) => {
 
 ipcMain.handle('api:submit-project-updates', async (event, payload) => {
     try {
-        const response = await fetch('https://office-time-tracking-zfzf.vercel.app/api/monitor/update-projects', {
+        const response = await authenticatedFetch('https://office-time-tracking-zfzf.vercel.app/api/monitor/update-projects', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
