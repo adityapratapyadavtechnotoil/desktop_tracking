@@ -1,6 +1,6 @@
 {
   "name": "electron-screenshot-uploader",
-  "version": "1.0.19",
+  "version": "1.0.25",
   "description": "Automatically captures and uploads screenshots to Cloudinary",
   "main": "main.js",
   "scripts": {

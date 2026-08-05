@@ -21,6 +21,18 @@ const browsers = [
 
 async function trackActiveApp() {
     try {
+        // macOS handles app tracking natively via Swift observer, bypass active-win
+        if (process.platform === 'darwin') {
+            const appName = eventData ? eventData.app : 'Unknown';
+            lastCapturedData = {
+                app: appName,
+                windowTitle: 'Unknown',
+                isBrowser: browsers.includes(appName),
+                timestamp: Date.now()
+            };
+            return lastCapturedData;
+        }
+
         let activeWindowModule;
         try {
             activeWindowModule = await import('active-win');

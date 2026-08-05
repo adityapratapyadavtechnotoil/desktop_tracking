@@ -35,30 +35,24 @@ class MacOSPermissionGuard {
         shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility');
     }
 
-    /**
-     * Checks for Screen Recording permission (macOS 10.15+).
-     * Uses desktopCapturer.getSources as a reliable check.
-     */
     async checkScreenRecording() {
-        if (!process.platform === 'darwin') return true;
+        if (process.platform !== 'darwin') return true;
 
         try {
-            const { desktopCapturer } = require('electron');
-            const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } });
-
-            // If we have sources, check if any have a name (missing permission often results in empty names or no sources)
-            // On newer macOS, getSources might return sources but with empty thumbnails or generic names.
-            // A more reliable check is if we can get ANY source.
-            const hasPermission = sources && sources.length > 0;
-
-            if (!hasPermission) {
-                logger.warn('MacOSPermissionGuard: Screen Recording permission is MISSING.');
-            } else {
+            const { systemPreferences } = require('electron');
+            
+            // In Electron 29+, this is the reliable way to check screen access
+            const status = systemPreferences.getMediaAccessStatus('screen');
+            
+            if (status === 'granted') {
                 logger.info('MacOSPermissionGuard: Screen Recording permission is granted.');
+                return true;
+            } else {
+                logger.warn(`MacOSPermissionGuard: Screen Recording permission is ${status}.`);
+                return false;
             }
-            return hasPermission;
         } catch (err) {
-            logger.error(`MacOSPermissionGuard: Screen Recording check failed: ${err.message}`);
+            logger.error(`MacOSPermissionGuard: Screen Recording check failed: ${err ? err.message : 'Unknown'}`);
             return false;
         }
     }

@@ -73,11 +73,17 @@ loginForm.addEventListener('submit', async (e) => {
                 localStorage.removeItem('remembered_email');
             }
 
-            // Notify main process of success. The token is in an HttpOnly cookie, 
-            // so the Main process will extract it.
-            window.electronAPI.loginSuccess(
-                result.data && result.data.user ? result.data.user : (result.data || {})
-            );
+            // Ensure tenantId is passed to the main process
+            const userData = result.data && result.data.user ? result.data.user : (result.data || {});
+            
+            // If the backend returns tenantId outside of the user object, attach it
+            if (result.data && result.data.tenantId && !userData.tenantId) {
+                userData.tenantId = result.data.tenantId;
+            } else if (result.tenantId && !userData.tenantId) {
+                userData.tenantId = result.tenantId;
+            }
+
+            window.electronAPI.loginSuccess(userData);
         } else {
             errorMessage.innerText = result.message || 'Invalid email or password';
         }

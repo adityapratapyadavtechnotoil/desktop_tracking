@@ -31,18 +31,14 @@ async function captureScreenshot() {
                 const buffer = primarySource.thumbnail.toJPEG(80);
 
                 if (!buffer || buffer.length === 0) {
-                    const errorMsg = `Screenshot primary source thumbnail buffer is empty. On macOS, this usually means 'Screen Recording' permission is missing. Please check System Settings > Privacy & Security > Screen Recording and ensure TrackDesk is enabled.`;
-                    logger.error(errorMsg);
-                    throw new Error(errorMsg);
+                    logger.warn(`Screenshot primary source thumbnail buffer is empty. Falling back to screenshot-desktop...`);
+                } else {
+                    fs.writeFileSync(tempPath, buffer);
+                    logger.info(`Screenshot captured via desktopCapturer: ${tempPath} (${buffer.length} bytes)`);
+                    return tempPath;
                 }
-
-                fs.writeFileSync(tempPath, buffer);
-                logger.info(`Screenshot captured via desktopCapturer: ${tempPath} (${buffer.length} bytes)`);
-                return tempPath;
             } else {
-                const errorMsg = `No sources found for desktopCapturer. On macOS, this is a strong indicator of missing 'Screen Recording' permissions.`;
-                logger.error(errorMsg);
-                throw new Error(errorMsg);
+                logger.warn(`No sources found for desktopCapturer. Falling back to screenshot-desktop...`);
             }
         }
 
