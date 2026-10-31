@@ -135,10 +135,11 @@ window.electronAPI.onMonitoringState((isRunning, reason) => {
     }
 });
 
-// Auto-break handling (e.g., 2 minutes idle)
+// Auto-break handling
 window.electronAPI.onMonitoringStateAuto((autoState) => {
-    if (autoState === 'ON_BREAK' && controller.state === 'ACTIVE') {
-        controller.break('auto_break');
+    if (autoState === 'AUTO_BREAK' && controller.state === 'ACTIVE') {
+        controller.state = 'AUTO_BREAK';
+        controller.syncSession().then(() => controller.notifyUI());
         if (breakModal) breakModal.classList.add('active');
     }
 });

@@ -52,6 +52,9 @@ Thumbs.db
 *.env
 *.env.*
 
+# Firebase Admin service-account credentials
+*firebase-adminsdk*.json
+
 # Temporary files
 tmp/
 temp/

@@ -209,7 +209,7 @@ async function sendMonitoringReport(mainWindow, user, getSessionData, imageUrl =
             ====================================
         `);
 
-        return true;
+        return response.ok;
     } catch (err) {
         logger.error(`Failed to send monitoring report: ${err.message}`);
         if (payload && !options.isRetry) {

@@ -17,6 +17,9 @@ let isQuitting = false;
 let currentUser = null;
 let sessionSaveInterval = null;
 let lastMidnightStopDate = null;
+let autoBreakRecordedAt = null;
+let autoBreakReminderSent = false;
+let autoBreakReminderTimeout = null;
 
 // Single Instance Lock
 const gotTheLock = app.requestSingleInstanceLock();
@@ -39,6 +42,8 @@ app.on('before-quit', () => {
         if (scheduler && typeof scheduler.stopMonitoring === 'function') scheduler.stopMonitoring();
         if (activityTracker && typeof activityTracker.stop === 'function') activityTracker.stop();
         if (monitoringWorker && typeof monitoringWorker.stop === 'function') monitoringWorker.stop();
+        stopAutoBreakWatcher();
+        clearAutoBreakReminderTimer();
         if (sessionSaveInterval) clearInterval(sessionSaveInterval);
     } catch (err) {
         // Silently fail during exit cleanup
@@ -92,6 +97,8 @@ function getSessionData() {
         accumulatedBreakSeconds,
         accumulatedAutoBreakSeconds,
         breakStartTime,
+        autoBreakRecordedAt,
+        autoBreakReminderSent,
         accumulatedMeetingSeconds,
         meetingStartTime,
         monitoringState,
@@ -197,6 +204,8 @@ async function checkAutoLogin() {
         accumulatedBreakSeconds = saved.accumulatedBreakSeconds || 0;
         accumulatedAutoBreakSeconds = saved.accumulatedAutoBreakSeconds || 0;
         breakStartTime = saved.breakStartTime;
+        autoBreakRecordedAt = saved.autoBreakRecordedAt || null;
+        autoBreakReminderSent = saved.autoBreakReminderSent || false;
         accumulatedMeetingSeconds = saved.accumulatedMeetingSeconds || 0;
         meetingStartTime = saved.meetingStartTime;
         monitoringState = saved.monitoringState;
@@ -230,7 +239,10 @@ async function checkAutoLogin() {
         if (monitoringState === 'ACTIVE' || monitoringState === 'ON_BREAK' || monitoringState === 'AUTO_BREAK' || monitoringState === 'IN_MEETING') {
             if (monitoringState === 'ACTIVE') {
                 scheduler.startMonitoring(mainWindow, currentUser, getSessionData);
+                startAutoBreakWatcher();
                 monitoringWorker.start();
+            } else if (monitoringState === 'AUTO_BREAK' && autoBreakRecordedAt && !autoBreakReminderSent) {
+                scheduleAutoBreakReminder(autoBreakRecordedAt);
             }
 
             if (sessionSaveInterval) clearInterval(sessionSaveInterval);
@@ -416,6 +428,7 @@ ipcMain.handle('start-monitoring', async () => {
         }
         breakStartTime = null;
     }
+    resetAutoBreakReminder();
 
     if (meetingStartTime) {
         accumulatedMeetingSeconds += Math.floor((Date.now() - meetingStartTime) / 1000);
@@ -436,6 +449,7 @@ ipcMain.handle('start-monitoring', async () => {
     sessionManager.saveSession(currentState);
 
     scheduler.startMonitoring(mainWindow, currentUser, getSessionData);
+    startAutoBreakWatcher();
     monitoringWorker.start();
 
     // Start periodic saving every 30 seconds
@@ -461,6 +475,7 @@ ipcMain.handle('start-meeting', () => {
         }
         breakStartTime = null;
     }
+    resetAutoBreakReminder();
 
     monitoringState = 'IN_MEETING';
     meetingStartTime = Date.now();
@@ -468,6 +483,7 @@ ipcMain.handle('start-meeting', () => {
     // Immediate report for IN_MEETING state before stopping trackers
     scheduler.sendMonitoringReport(mainWindow, currentUser, getSessionData, null);
 
+    stopAutoBreakWatcher();
     scheduler.stopMonitoring();
     activityTracker.stop();
     monitoringWorker.stop();
@@ -476,9 +492,112 @@ ipcMain.handle('start-meeting', () => {
     return true;
 });
 
-ipcMain.handle('pause-monitoring', (event, breakType) => {
+const AUTO_BREAK_IDLE_SECONDS = 15 * 60;
+let autoBreakCheckInterval = null;
+
+function stopAutoBreakWatcher() {
+    if (autoBreakCheckInterval) {
+        clearInterval(autoBreakCheckInterval);
+        autoBreakCheckInterval = null;
+    }
+}
+
+function clearAutoBreakReminderTimer() {
+    if (autoBreakReminderTimeout) {
+        clearTimeout(autoBreakReminderTimeout);
+        autoBreakReminderTimeout = null;
+    }
+}
+
+function resetAutoBreakReminder() {
+    clearAutoBreakReminderTimer();
+    autoBreakRecordedAt = null;
+    autoBreakReminderSent = false;
+}
+
+function scheduleAutoBreakReminder(recordedAt) {
+    clearAutoBreakReminderTimer();
+
+    if (monitoringState !== 'AUTO_BREAK' || autoBreakReminderSent || !recordedAt) return;
+
+    const delay = Math.max(0, recordedAt + 30 * 60 * 1000 - Date.now());
+    autoBreakReminderTimeout = setTimeout(() => {
+        autoBreakReminderTimeout = null;
+        sendAutoBreakReminder(recordedAt);
+    }, delay);
+}
+
+async function sendAutoBreakReminder(recordedAt) {
+    if (
+        monitoringState !== 'AUTO_BREAK' ||
+        autoBreakRecordedAt !== recordedAt ||
+        autoBreakReminderSent ||
+        !currentUser
+    ) {
+        return;
+    }
+
+    try {
+        const response = await authenticatedFetch(
+            'https://office-time-tracking-zfzf.vercel.app/api/monitor/auto-break-reminder',
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({})
+            }
+        );
+
+        if (response.ok) {
+            if (monitoringState !== 'AUTO_BREAK' || autoBreakRecordedAt !== recordedAt) return;
+            autoBreakReminderSent = true;
+            logger.info('Auto-break reminder request accepted by the server.');
+            try {
+                await sessionManager.saveSession(getSessionData());
+            } catch (err) {
+                logger.error(`Failed to persist auto-break reminder state: ${err.message}`);
+            }
+            return;
+        }
+
+        logger.error(`Auto-break reminder API failed: ${response.status}`);
+        if (response.status === 408 || response.status === 429 || response.status >= 500) {
+            autoBreakReminderTimeout = setTimeout(() => {
+                autoBreakReminderTimeout = null;
+                sendAutoBreakReminder(recordedAt);
+            }, 60 * 1000);
+        }
+    } catch (err) {
+        logger.error(`Failed to send auto-break reminder request: ${err.message}`);
+        autoBreakReminderTimeout = setTimeout(() => {
+            autoBreakReminderTimeout = null;
+            sendAutoBreakReminder(recordedAt);
+        }, 60 * 1000);
+    }
+}
+
+function startAutoBreakWatcher() {
+    stopAutoBreakWatcher();
+
+    autoBreakCheckInterval = setInterval(() => {
+        if (monitoringState !== 'ACTIVE') return;
+
+        const idleSeconds = activityTracker.continuousIdleSeconds || 0;
+        if (idleSeconds >= AUTO_BREAK_IDLE_SECONDS) {
+            logger.info(`Auto-break triggered after ${idleSeconds} seconds of inactivity.`);
+            if (triggerPauseMonitoring('auto_break') && mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send('monitoring-state-auto', 'AUTO_BREAK');
+            }
+        }
+    }, 15000);
+}
+
+function triggerPauseMonitoring(breakType = 'break') {
     const type = breakType || 'break';
     const newState = (type === 'auto_break' ? 'AUTO_BREAK' : 'ON_BREAK');
+
+    if (monitoringState === 'IDLE' || monitoringState === 'IN_MEETING') {
+        return false;
+    }
 
     // Only set the breakStartTime if we are not already in this state
     if (monitoringState !== newState) {
@@ -489,27 +608,49 @@ ipcMain.handle('pause-monitoring', (event, breakType) => {
         }
 
         monitoringState = newState;
+        resetAutoBreakReminder();
         // For auto-break, we backdate the start time to include the idle period
         if (type === 'auto_break') {
-            breakStartTime = Date.now() - (120 * 1000);
+            breakStartTime = Date.now() - (AUTO_BREAK_IDLE_SECONDS * 1000);
         } else {
             breakStartTime = Date.now();
         }
 
         // Immediate report for pause state before stopping trackers
-        scheduler.sendMonitoringReport(mainWindow, currentUser, getSessionData, null, null, {
+        const reportPromise = scheduler.sendMonitoringReport(mainWindow, currentUser, getSessionData, null, null, {
             breakType: type,
-            idleThreshold: type === 'auto_break' ? 120 : null,
-            idleTimeAtTrigger: type === 'auto_break' ? 120 : null
+            idleThreshold: type === 'auto_break' ? AUTO_BREAK_IDLE_SECONDS : null,
+            idleTimeAtTrigger: type === 'auto_break' ? AUTO_BREAK_IDLE_SECONDS : null
         });
+
+        if (type === 'auto_break') {
+            reportPromise.then(async (reported) => {
+                if (!reported || monitoringState !== 'AUTO_BREAK' || !currentUser) {
+                    logger.warn('Auto-break reminder timer was not started because the auto-break report was not confirmed.');
+                    return;
+                }
+
+                autoBreakRecordedAt = Date.now();
+                autoBreakReminderSent = false;
+                scheduleAutoBreakReminder(autoBreakRecordedAt);
+                await sessionManager.saveSession(getSessionData());
+            }).catch((err) => {
+                logger.error(`Failed to start auto-break reminder timer: ${err.message}`);
+            });
+        }
     }
 
+    stopAutoBreakWatcher();
     scheduler.stopMonitoring();
     activityTracker.stop();
     monitoringWorker.stop();
 
     sessionManager.saveSession(getSessionData());
     return true;
+}
+
+ipcMain.handle('pause-monitoring', (event, breakType) => {
+    return triggerPauseMonitoring(breakType || 'break');
 });
 
 ipcMain.on('auth:login-success', async (event, userData) => {
@@ -550,6 +691,8 @@ ipcMain.on('auth:login-success', async (event, userData) => {
         sessionStartTime = savedSession.sessionStartTime;
         accumulatedBreakSeconds = savedSession.accumulatedBreakSeconds;
         breakStartTime = savedSession.breakStartTime;
+        autoBreakRecordedAt = savedSession.autoBreakRecordedAt || null;
+        autoBreakReminderSent = savedSession.autoBreakReminderSent || false;
         accumulatedMeetingSeconds = savedSession.accumulatedMeetingSeconds;
         meetingStartTime = savedSession.meetingStartTime;
         monitoringState = savedSession.monitoringState;
@@ -559,12 +702,15 @@ ipcMain.on('auth:login-success', async (event, userData) => {
         // Auto-start if monitoring was active before restart
         if (monitoringState === 'ACTIVE') {
             scheduler.startMonitoring(mainWindow, currentUser, getSessionData);
+            startAutoBreakWatcher();
             monitoringWorker.start();
 
             if (sessionSaveInterval) clearInterval(sessionSaveInterval);
             sessionSaveInterval = setInterval(() => {
                 sessionManager.saveSession(getSessionData());
             }, 30000);
+        } else if (monitoringState === 'AUTO_BREAK' && autoBreakRecordedAt && !autoBreakReminderSent) {
+            scheduleAutoBreakReminder(autoBreakRecordedAt);
         }
     }
 
@@ -582,6 +728,8 @@ ipcMain.on('auth:login-success', async (event, userData) => {
 ipcMain.on('auth:logout', () => {
     logger.info(`User logged out: ${currentUser ? currentUser.email : 'unknown'}`);
     currentUser = null;
+    stopAutoBreakWatcher();
+    resetAutoBreakReminder();
     if (sessionSaveInterval) clearInterval(sessionSaveInterval);
     sessionSaveInterval = null;
     sessionManager.clearSession();
@@ -778,6 +926,7 @@ async function internalStopMonitoring(projectData, skipFinalReport = false, isMi
             });
         }
 
+        stopAutoBreakWatcher();
         scheduler.stopMonitoring();
         activityTracker.stop();
         monitoringWorker.stop();
@@ -790,6 +939,7 @@ async function internalStopMonitoring(projectData, skipFinalReport = false, isMi
         accumulatedBreakSeconds = 0;
         accumulatedAutoBreakSeconds = 0;
         breakStartTime = null;
+        resetAutoBreakReminder();
         accumulatedMeetingSeconds = 0;
         meetingStartTime = null;
 

@@ -1,6 +1,6 @@
 {
   "name": "electron-screenshot-uploader",
-  "version": "1.0.25",
+  "version": "1.0.26",
   "description": "Automatically captures and uploads screenshots to Cloudinary",
   "main": "main.js",
   "scripts": {
@@ -65,6 +65,7 @@
     "npmRebuild": false,
     "files": [
       "**/*",
+      "!**/*firebase-adminsdk*.json",
       "!dist",
       "!build-output",
       "!build-output-portable",
