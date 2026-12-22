@@ -68,6 +68,12 @@ class ReportQueue {
         this.isProcessing = false;
         logger.info(`ReportQueue: Finished processing. ${this.queue.length} reports still pending.`);
     }
+
+    async clearQueue() {
+        this.queue = [];
+        await storage.save(this.FILENAME, this.queue);
+        logger.info('ReportQueue: Cleared pending report queue.');
+    }
 }
 
 module.exports = new ReportQueue();

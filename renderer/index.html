@@ -8,6 +8,29 @@
 </head>
 
 <body>
+    <!-- Update Modal -->
+    <div id="update-modal" class="modal-overlay">
+        <div class="modal-content">
+            <div class="modal-icon">
+                <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+            </div>
+            <h2 id="update-title" class="modal-title">Update Available</h2>
+            <p id="update-text" class="modal-text">A new version of TrackDesk is downloading...</p>
+            <div id="update-progress-wrap" class="update-progress-wrap hidden">
+                <div id="update-progress-bar" class="update-progress-bar"></div>
+            </div>
+            <div class="modal-actions">
+                <button id="update-restart-btn" class="modal-btn hidden">Restart &amp; Update</button>
+                <button id="update-later-btn" class="modal-btn modal-btn-secondary">Later</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Break Alert Modal -->
     <div id="break-modal" class="modal-overlay">
         <div class="modal-content">
@@ -22,7 +45,7 @@
                 </svg>
             </div>
             <h2 class="modal-title">Break Started</h2>
-            <p class="modal-text">You've been idle for 2 minutes. Your session is now paused.</p>
+            <p class="modal-text">You've been idle for 15 minutes. Your session is now paused.</p>
             <button id="modal-resume-btn" class="modal-btn">Resume Work</button>
         </div>
     </div>
@@ -145,7 +168,7 @@
 
         <!-- Footer -->
         <footer class="footer">
-            <span id="app-version">TrackDesk v1.0.0</span>
+            <span id="app-version">TrackDesk</span>
         </footer>
     </div>
 

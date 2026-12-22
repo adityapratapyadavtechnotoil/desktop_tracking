@@ -1,3 +1,4 @@
+const { app } = require('electron');
 const logger = require('../logger');
 
 /**
@@ -27,7 +28,9 @@ async function fetchCloudinaryCredentials() {
         }
 
         logger.info(`Cloudinary Settings Fetcher: Fetching credentials for tenantId: ${tenantId}`);
-        const response = await fetch(`https://office-time-tracking-zfzf.vercel.app/api/settings/cloudinaryforApp?tenantId=${tenantId}`);
+        const trackerVersion = app && typeof app.getVersion === 'function' ? app.getVersion() : '';
+        const headers = trackerVersion ? { 'x-tracker-version': trackerVersion } : {};
+        const response = await fetch(`https://office-time-tracking-zfzf.vercel.app/api/settings/cloudinaryforApp?tenantId=${tenantId}`, { headers });
 
         if (!response.ok) {
             throw new Error(`Failed to fetch Cloudinary credentials: Status ${response.status}`);

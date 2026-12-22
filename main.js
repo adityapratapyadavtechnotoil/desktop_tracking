@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, shell, powerMonitor } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, shell, powerMonitor, safeStorage, Notification, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -9,6 +9,8 @@ const activityTracker = require('./services/activityTracker');
 const monitoringWorker = require('./services/monitoringWorker');
 const sessionManager = require('./services/sessionManager');
 const macPermissionGuard = require('./services/macOSPermissionGuard');
+const deviceService = require('./services/deviceService');
+const reportQueue = require('./services/reportQueue');
 
 
 let mainWindow;
@@ -20,6 +22,15 @@ let lastMidnightStopDate = null;
 let autoBreakRecordedAt = null;
 let autoBreakReminderSent = false;
 let autoBreakReminderTimeout = null;
+let sessionHeartbeatInterval = null;
+
+scheduler.setUnauthorizedHandler((reason) => {
+    forceLocalLogout(reason);
+});
+
+if (process.platform === 'win32') {
+    app.setAppUserModelId('com.electron.trackdesk');
+}
 
 // Single Instance Lock
 const gotTheLock = app.requestSingleInstanceLock();
@@ -44,6 +55,7 @@ app.on('before-quit', () => {
         if (monitoringWorker && typeof monitoringWorker.stop === 'function') monitoringWorker.stop();
         stopAutoBreakWatcher();
         clearAutoBreakReminderTimer();
+        stopSessionHeartbeat();
         if (sessionSaveInterval) clearInterval(sessionSaveInterval);
     } catch (err) {
         // Silently fail during exit cleanup
@@ -67,6 +79,17 @@ let breakStartTime = null;
 let accumulatedMeetingSeconds = 0;
 let meetingStartTime = null;
 let monitoringState = 'IDLE'; // IDLE, ACTIVE, ON_BREAK, IN_MEETING
+
+function resetInMemorySessionState() {
+    sessionStartTime = null;
+    accumulatedBreakSeconds = 0;
+    accumulatedAutoBreakSeconds = 0;
+    breakStartTime = null;
+    resetAutoBreakReminder();
+    accumulatedMeetingSeconds = 0;
+    meetingStartTime = null;
+    monitoringState = 'IDLE';
+}
 
 function getSessionData() {
     const now = Date.now();
@@ -117,7 +140,7 @@ function createWindow() {
         height: 540,
         frame: false, // Frameless window
         transparent: true, // Enable transparency
-        hasShadow: true,
+        hasShadow: false,
         resizable: false,
         maximizable: false,
         fullscreenable: false,
@@ -234,9 +257,13 @@ async function checkAutoLogin() {
 
         const reportQueue = require('./services/reportQueue');
         reportQueue.init();
+        startSessionHeartbeat();
 
         // CRITICAL: Don't auto-start if there's a pending project update
         if (monitoringState === 'ACTIVE' || monitoringState === 'ON_BREAK' || monitoringState === 'AUTO_BREAK' || monitoringState === 'IN_MEETING') {
+            checkMidnightAutoStop();
+            if (monitoringState === 'IDLE') return;
+
             if (monitoringState === 'ACTIVE') {
                 scheduler.startMonitoring(mainWindow, currentUser, getSessionData);
                 startAutoBreakWatcher();
@@ -575,6 +602,47 @@ async function sendAutoBreakReminder(recordedAt) {
     }
 }
 
+function bringMainWindowToFront() {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.setAlwaysOnTop(true, 'screen-saver');
+    mainWindow.show();
+    if (typeof mainWindow.moveTop === 'function') mainWindow.moveTop();
+    mainWindow.focus();
+    setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.setAlwaysOnTop(false);
+        }
+    }, 2000);
+}
+
+function showIdleNotification() {
+    if (!Notification.isSupported()) {
+        logger.warn('Desktop notifications are not supported on this system.');
+        return;
+    }
+
+    try {
+        const iconPath = path.join(__dirname, 'renderer', 'icon.png');
+        const icon = fs.existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : undefined;
+        const notification = new Notification({
+            title: 'Auto-Break Started',
+            body: 'You have been idle for 15 minutes. Tracking has been paused.',
+            icon
+        });
+
+        notification.on('click', () => {
+            bringMainWindowToFront();
+        });
+
+        notification.show();
+        logger.info('Idle desktop notification displayed.');
+    } catch (err) {
+        logger.error(`Failed to show idle desktop notification: ${err.message}`);
+    }
+}
+
 function startAutoBreakWatcher() {
     stopAutoBreakWatcher();
 
@@ -584,8 +652,14 @@ function startAutoBreakWatcher() {
         const idleSeconds = activityTracker.continuousIdleSeconds || 0;
         if (idleSeconds >= AUTO_BREAK_IDLE_SECONDS) {
             logger.info(`Auto-break triggered after ${idleSeconds} seconds of inactivity.`);
-            if (triggerPauseMonitoring('auto_break') && mainWindow && !mainWindow.isDestroyed()) {
-                mainWindow.webContents.send('monitoring-state-auto', 'AUTO_BREAK');
+            if (triggerPauseMonitoring('auto_break')) {
+                showIdleNotification();
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    mainWindow.webContents.send('monitoring-state-auto', 'AUTO_BREAK');
+                    setTimeout(() => {
+                        bringMainWindowToFront();
+                    }, 1000);
+                }
             }
         }
     }, 15000);
@@ -656,16 +730,18 @@ ipcMain.handle('pause-monitoring', (event, breakType) => {
 ipcMain.on('auth:login-success', async (event, userData) => {
     currentUser = userData;
 
-    try {
-        const { session } = require('electron');
-        const cookies = await session.defaultSession.cookies.get({ name: 'auth_token' });
+    if (!currentUser.token) {
+        try {
+            const { session } = require('electron');
+            const cookies = await session.defaultSession.cookies.get({ name: 'auth_token' });
 
-        if (cookies && cookies.length > 0) {
-            currentUser.token = cookies[0].value;
-            logger.info(`Session cookie found for: ${currentUser.email}`);
+            if (cookies && cookies.length > 0) {
+                currentUser.token = cookies[0].value;
+                logger.info(`Session cookie found for: ${currentUser.email}`);
+            }
+        } catch (err) {
+            // Silently fail cookie extraction
         }
-    } catch (err) {
-        // Silently fail cookie extraction
     }
 
     logger.info(`User session started: ${currentUser.email}. User Data: ${JSON.stringify(userData, null, 2)}`);
@@ -687,7 +763,55 @@ ipcMain.on('auth:login-success', async (event, userData) => {
     // Save current user data into session state for future auto-login
     await sessionManager.saveSession({ userData: currentUser });
 
-    if (savedSession && savedSession.sessionStartTime) {
+    const toEpochMs = (val) => {
+        if (typeof val === 'number' && !Number.isNaN(val)) return val;
+        if (typeof val === 'string' || val instanceof Date) {
+            const parsed = new Date(val).getTime();
+            return Number.isNaN(parsed) ? null : parsed;
+        }
+        return null;
+    };
+
+    const remoteActive = currentUser.activeSession;
+    const todayStr = new Date().toDateString();
+    const remoteStartMs = remoteActive ? toEpochMs(remoteActive.sessionStartTime) : null;
+    const hasElapsed = remoteActive && typeof remoteActive.elapsedSessionSeconds === 'number' && remoteActive.elapsedSessionSeconds > 0;
+    const isSameDay = remoteStartMs ? new Date(remoteStartMs).toDateString() === todayStr : hasElapsed;
+
+    if (remoteActive && (remoteStartMs || hasElapsed) && isSameDay && !remoteActive.monitoringDone) {
+        // Device A -> Device B handoff: restore active session from backend
+        if (typeof remoteActive.elapsedSessionSeconds === 'number') {
+            sessionStartTime = Date.now() - (remoteActive.elapsedSessionSeconds * 1000);
+        } else {
+            sessionStartTime = remoteStartMs;
+        }
+        accumulatedBreakSeconds = remoteActive.accumulatedBreakSeconds || 0;
+        accumulatedAutoBreakSeconds = remoteActive.accumulatedAutoBreakSeconds || 0;
+        breakStartTime = toEpochMs(remoteActive.breakStartTime);
+        autoBreakRecordedAt = toEpochMs(remoteActive.autoBreakRecordedAt);
+        autoBreakReminderSent = Boolean(remoteActive.autoBreakReminderSent);
+        accumulatedMeetingSeconds = remoteActive.accumulatedMeetingSeconds || 0;
+        meetingStartTime = toEpochMs(remoteActive.meetingStartTime);
+        monitoringState = remoteActive.monitoringState || 'ACTIVE';
+
+        await sessionManager.saveSession(getSessionData());
+        logger.info(`Session handed off from another device. State: ${monitoringState}, sessionStartTime: ${sessionStartTime}`);
+
+        if (monitoringState !== 'IDLE') {
+            if (sessionSaveInterval) clearInterval(sessionSaveInterval);
+            sessionSaveInterval = setInterval(() => {
+                sessionManager.saveSession(getSessionData());
+            }, 30000);
+        }
+
+        if (monitoringState === 'ACTIVE') {
+            scheduler.startMonitoring(mainWindow, currentUser, getSessionData);
+            startAutoBreakWatcher();
+            monitoringWorker.start();
+        } else if (monitoringState === 'AUTO_BREAK' && autoBreakRecordedAt && !autoBreakReminderSent) {
+            scheduleAutoBreakReminder(autoBreakRecordedAt);
+        }
+    } else if (savedSession && savedSession.sessionStartTime) {
         sessionStartTime = savedSession.sessionStartTime;
         accumulatedBreakSeconds = savedSession.accumulatedBreakSeconds;
         breakStartTime = savedSession.breakStartTime;
@@ -712,6 +836,8 @@ ipcMain.on('auth:login-success', async (event, userData) => {
         } else if (monitoringState === 'AUTO_BREAK' && autoBreakRecordedAt && !autoBreakReminderSent) {
             scheduleAutoBreakReminder(autoBreakRecordedAt);
         }
+    } else {
+        resetInMemorySessionState();
     }
 
     mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -720,26 +846,190 @@ ipcMain.on('auth:login-success', async (event, userData) => {
     // Start activity tracking on login success
     activityTracker.start();
 
-    // Initialize Report Queue
-    const reportQueue = require('./services/reportQueue');
+    // Initialize Report Queue & 30s Session Heartbeat
     reportQueue.init();
+    startSessionHeartbeat();
 });
 
-ipcMain.on('auth:logout', () => {
-    logger.info(`User logged out: ${currentUser ? currentUser.email : 'unknown'}`);
+async function forceLocalLogout(reason = 'session_taken_over') {
+    if (!currentUser) return;
+    logger.warn(`Force local logout triggered. Reason: ${reason}`);
+
     currentUser = null;
+    stopSessionHeartbeat();
     stopAutoBreakWatcher();
-    resetAutoBreakReminder();
+    scheduler.stopMonitoring();
+    activityTracker.stop();
+    monitoringWorker.stop();
     if (sessionSaveInterval) clearInterval(sessionSaveInterval);
     sessionSaveInterval = null;
-    sessionManager.clearSession();
+    resetInMemorySessionState();
+    await sessionManager.clearSession();
+    await reportQueue.clearQueue();
 
-    mainWindow.loadFile(path.join(__dirname, 'renderer', 'login.html'));
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.loadFile(path.join(__dirname, 'renderer', 'login.html'), {
+            query: { reason }
+        });
+        bringMainWindowToFront();
+    }
+    updateTrayMenu();
+}
+
+function stopSessionHeartbeat() {
+    if (sessionHeartbeatInterval) {
+        clearInterval(sessionHeartbeatInterval);
+        sessionHeartbeatInterval = null;
+    }
+}
+
+function startSessionHeartbeat() {
+    stopSessionHeartbeat();
+
+    sessionHeartbeatInterval = setInterval(async () => {
+        if (!currentUser) {
+            stopSessionHeartbeat();
+            return;
+        }
+
+        try {
+            const deviceId = await deviceService.getDeviceId();
+            const response = await authenticatedFetch(
+                `https://office-time-tracking-zfzf.vercel.app/api/auth/session-status?deviceId=${encodeURIComponent(deviceId)}`
+            );
+            // 404 is ignored for backward compatibility if backend route is not deployed yet.
+            if (!response.ok && response.status !== 401 && response.status !== 404) {
+                logger.warn(`Session heartbeat returned status ${response.status}`);
+            }
+        } catch (err) {
+            // Network errors during offline periods should not log the user out
+            logger.warn(`Session heartbeat error: ${err.message}`);
+        }
+    }, 30 * 1000);
+}
+
+ipcMain.on('auth:logout', async () => {
+    logger.info(`User logged out: ${currentUser ? currentUser.email : 'unknown'}`);
+    currentUser = null;
+    stopSessionHeartbeat();
+    stopAutoBreakWatcher();
+    scheduler.stopMonitoring();
+    activityTracker.stop();
+    monitoringWorker.stop();
+    if (sessionSaveInterval) clearInterval(sessionSaveInterval);
+    sessionSaveInterval = null;
+    resetInMemorySessionState();
+    await sessionManager.clearSession();
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.loadFile(path.join(__dirname, 'renderer', 'login.html'));
+    }
     updateTrayMenu();
 });
 
 ipcMain.handle('auth:get-user', () => {
     return currentUser;
+});
+
+ipcMain.handle('auth:get-device-id', async () => {
+    return await deviceService.getDeviceId();
+});
+
+function extractAuthTokenFromHeaders(headers) {
+    if (!headers) return null;
+
+    let setCookies = [];
+    if (typeof headers.getSetCookie === 'function') {
+        setCookies = headers.getSetCookie();
+    } else {
+        const raw = headers.get('set-cookie');
+        if (raw) setCookies = [raw];
+    }
+
+    for (const cookieStr of setCookies) {
+        const match = cookieStr.match(/(?:^|,\s*)auth_token=([^;]+)/);
+        if (match && match[1]) {
+            return match[1];
+        }
+    }
+    return null;
+}
+
+ipcMain.handle('auth:login', async (_event, { email, password } = {}) => {
+    try {
+        const deviceId = await deviceService.getDeviceId();
+        if (typeof deviceId !== 'string' || deviceId.trim().length === 0) {
+            throw new Error('A device ID is required to log in');
+        }
+
+        const loginUrl = 'https://office-time-tracking-zfzf.vercel.app/api/auth/login';
+        logger.info(`Sending login request to ${loginUrl} with deviceId in body and x-device-id header.`);
+        const response = await fetch(loginUrl, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'x-device-id': deviceId,
+                'x-tracker-version': app.getVersion()
+            },
+            body: JSON.stringify({ email, password, deviceId })
+        });
+
+        const result = await response.json();
+        const headerToken = extractAuthTokenFromHeaders(response.headers);
+        const bodyToken = (result && result.data && result.data.token) || (result && result.token) || null;
+        const token = headerToken || bodyToken;
+
+        if (result && result.success && !token) {
+            logger.warn('Login succeeded but no auth_token cookie or token field was found in response.');
+        }
+
+        return { ok: response.ok, status: response.status, result, token };
+    } catch (err) {
+        logger.error(`Login request failed: ${err.message}`);
+        return { ok: false, status: 0, error: err.message };
+    }
+});
+
+const REMEMBERED_CREDS_FILE = 'remembered_credentials.json';
+
+ipcMain.handle('auth:save-remembered-credentials', async (_event, { email, password, rememberMe } = {}) => {
+    const storage = require('./services/storageService');
+    try {
+        if (!rememberMe || !email || !password) {
+            await storage.delete(REMEMBERED_CREDS_FILE);
+            return true;
+        }
+
+        if (!safeStorage.isEncryptionAvailable()) {
+            logger.warn('safeStorage encryption is unavailable; skipping password persistence.');
+            return false;
+        }
+
+        const encryptedPassword = safeStorage.encryptString(password).toString('base64');
+        await storage.save(REMEMBERED_CREDS_FILE, { email, encryptedPassword });
+        return true;
+    } catch (err) {
+        logger.error(`Failed to save remembered credentials: ${err.message}`);
+        return false;
+    }
+});
+
+ipcMain.handle('auth:get-remembered-credentials', async () => {
+    const storage = require('./services/storageService');
+    try {
+        const saved = await storage.load(REMEMBERED_CREDS_FILE);
+        if (!saved || !saved.email) return null;
+
+        if (!saved.encryptedPassword || !safeStorage.isEncryptionAvailable()) {
+            return { email: saved.email, password: '' };
+        }
+
+        const password = safeStorage.decryptString(Buffer.from(saved.encryptedPassword, 'base64'));
+        return { email: saved.email, password };
+    } catch (err) {
+        logger.warn(`Failed to decrypt remembered credentials: ${err.message}`);
+        return null;
+    }
 });
 
 ipcMain.on('auth:open-logs', () => {
@@ -795,7 +1085,27 @@ async function authenticatedFetch(url, options = {}) {
     if (currentUser && currentUser.token) {
         options.headers['Cookie'] = `auth_token=${currentUser.token}`;
     }
-    return fetch(url, options);
+    options.headers['x-device-id'] = await deviceService.getDeviceId();
+    options.headers['x-tracker-version'] = app.getVersion();
+
+    const response = await fetch(url, options);
+    if (response.status === 401 && currentUser) {
+        let reason = 'token_expired';
+        try {
+            const clone = response.clone();
+            const body = await clone.json();
+            if (body && body.code === 'SESSION_TAKEN_OVER') {
+                reason = 'session_taken_over';
+            }
+        } catch (e) { }
+
+        if (currentUser.token || reason === 'session_taken_over') {
+            await forceLocalLogout(reason);
+        } else {
+            logger.warn(`401 received for ${url} while currentUser.token is missing; skipping forced logout.`);
+        }
+    }
+    return response;
 }
 
 // API: Check for pending project updates
@@ -995,12 +1305,7 @@ function checkMidnightAutoStop() {
         internalStopMonitoring(null, false, true);
 
         if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.setAlwaysOnTop(true);
-            mainWindow.show();
-            mainWindow.restore();
-            mainWindow.focus();
-            setTimeout(() => mainWindow.setAlwaysOnTop(false), 2000);
-
+            bringMainWindowToFront();
             mainWindow.webContents.send('midnight-auto-stop');
         }
     }

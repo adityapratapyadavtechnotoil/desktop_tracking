@@ -1,4 +1,4 @@
-const { Notification } = require('electron');
+const { app, Notification } = require('electron');
 const { captureScreenshot } = require('./screenshot');
 const { uploadToCloudinary, initializeCloudinary } = require('./cloudinaryService');
 const logger = require('./logger');
@@ -7,10 +7,16 @@ const monitoringWorker = require('./services/monitoringWorker');
 const appUsageTracker = require('./services/appUsageTracker');
 const browserActivityServer = require('./services/browserActivityServer');
 const networkTracker = require('./services/networkTracker');
+const deviceService = require('./services/deviceService');
 
 let monitorInterval = null;
 let idleCheckInterval = null;
 let monitoringStartTime = 0;
+let onUnauthorizedCallback = null;
+
+function setUnauthorizedHandler(cb) {
+    onUnauthorizedCallback = cb;
+}
 
 function formatTime(seconds) {
     const h = Math.floor(seconds / 3600).toString().padStart(2, '0');
@@ -130,8 +136,11 @@ async function sendMonitoringReport(mainWindow, user, getSessionData, imageUrl =
         const stats = getSessionData ? getSessionData() : { sessionSeconds: 0, breakSeconds: 0, status: 'IDLE' };
         const now = new Date();
 
+        const deviceId = await deviceService.getDeviceId();
+
         payload = {
             userId: user.id || user._id || user.userId,
+            deviceId,
             imageUrl: imageUrl || 'N/A', // Backend requires non-empty string
             localImagePath: options.localImagePath || null,
             date: now.toISOString().split('T')[0],
@@ -169,7 +178,11 @@ async function sendMonitoringReport(mainWindow, user, getSessionData, imageUrl =
             return true;
         }
 
-        const headers = { 'Content-Type': 'application/json' };
+        const headers = {
+            'Content-Type': 'application/json',
+            'x-device-id': deviceId,
+            'x-tracker-version': app.getVersion()
+        };
         if (user && user.token) {
             headers['Cookie'] = `auth_token=${user.token}`;
         }
@@ -179,6 +192,21 @@ async function sendMonitoringReport(mainWindow, user, getSessionData, imageUrl =
             headers: headers,
             body: JSON.stringify(payload)
         });
+
+        if (response.status === 401) {
+            let reason = 'token_expired';
+            try {
+                const errBody = await response.json();
+                if (errBody && errBody.code === 'SESSION_TAKEN_OVER') {
+                    reason = 'session_taken_over';
+                }
+            } catch (e) { }
+            logger.warn(`Monitor API returned 401 (${reason}).`);
+            if (onUnauthorizedCallback && ((user && user.token) || reason === 'session_taken_over')) {
+                onUnauthorizedCallback(reason);
+            }
+            return false;
+        }
 
         if (response.ok) {
             logger.info(`Monitor API success: Status ${payload.status}`);
@@ -227,4 +255,4 @@ const queueInterval = setInterval(() => {
     );
 }, 5 * 60 * 1000);
 
-module.exports = { startMonitoring, stopMonitoring, isMonitoring, sendMonitoringReport };
+module.exports = { startMonitoring, stopMonitoring, isMonitoring, sendMonitoringReport, setUnauthorizedHandler };

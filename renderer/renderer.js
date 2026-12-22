@@ -201,3 +201,58 @@ async function displayVersion() {
 }
 
 displayVersion();
+
+// App Auto-Update Modal
+(function initUpdateUI() {
+    const updateModal = document.getElementById('update-modal');
+    const updateTitle = document.getElementById('update-title');
+    const updateText = document.getElementById('update-text');
+    const progressWrap = document.getElementById('update-progress-wrap');
+    const progressBar = document.getElementById('update-progress-bar');
+    const restartBtn = document.getElementById('update-restart-btn');
+    const laterBtn = document.getElementById('update-later-btn');
+    if (!updateModal || !window.electronAPI || !window.electronAPI.onUpdateStatus) return;
+
+    let dismissedVersion = null;
+
+    function handleUpdateState(state) {
+        if (!state || state.status === 'idle') return;
+        if (dismissedVersion && state.version === dismissedVersion && state.status !== 'downloaded') return;
+        if (dismissedVersion === state.version && state.status === 'downloaded') return;
+
+        const ver = state.version ? `v${state.version}` : 'new version';
+        if (state.status === 'downloading') {
+            updateTitle.innerText = 'Downloading Update';
+            updateText.innerText = `Downloading TrackDesk ${ver} (${state.percent || 0}%)...`;
+            progressWrap.classList.remove('hidden');
+            progressBar.style.width = `${state.percent || 0}%`;
+            restartBtn.classList.add('hidden');
+            updateModal.classList.add('active');
+        } else if (state.status === 'downloaded') {
+            updateTitle.innerText = 'Update Ready';
+            updateText.innerText = `TrackDesk ${ver} has been downloaded. Restart to apply the update.`;
+            progressWrap.classList.add('hidden');
+            restartBtn.classList.remove('hidden');
+            updateModal.classList.add('active');
+        }
+    }
+
+    if (restartBtn) {
+        restartBtn.addEventListener('click', () => {
+            restartBtn.disabled = true;
+            restartBtn.innerText = 'Restarting...';
+            window.electronAPI.installUpdate();
+        });
+    }
+
+    if (laterBtn) {
+        laterBtn.addEventListener('click', async () => {
+            const current = await window.electronAPI.getUpdateState();
+            if (current && current.version) dismissedVersion = current.version;
+            updateModal.classList.remove('active');
+        });
+    }
+
+    window.electronAPI.onUpdateStatus(handleUpdateState);
+    window.electronAPI.getUpdateState().then(handleUpdateState);
+})();
