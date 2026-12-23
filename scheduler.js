@@ -187,7 +187,11 @@ async function sendMonitoringReport(mainWindow, user, getSessionData, imageUrl =
             headers['Cookie'] = `auth_token=${user.token}`;
         }
 
-        const response = await fetch('https://office-time-tracking-zfzf.vercel.app/api/employee-monitor', {
+        const loggableHeaders = { ...headers };
+        if (loggableHeaders['Cookie']) loggableHeaders['Cookie'] = '[redacted]';
+        logger.info(`Sending employee-monitor report. Outgoing headers: ${JSON.stringify(loggableHeaders)}`);
+
+        const response = await fetch('https://trackeradminweb-psi.vercel.app/api/employee-monitor', {
             method: 'POST',
             headers: headers,
             body: JSON.stringify(payload)

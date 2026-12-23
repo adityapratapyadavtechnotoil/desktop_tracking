@@ -566,7 +566,7 @@ async function sendAutoBreakReminder(recordedAt) {
 
     try {
         const response = await authenticatedFetch(
-            'https://office-time-tracking-zfzf.vercel.app/api/monitor/auto-break-reminder',
+            'https://trackeradminweb-psi.vercel.app/api/monitor/auto-break-reminder',
             {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -895,7 +895,7 @@ function startSessionHeartbeat() {
         try {
             const deviceId = await deviceService.getDeviceId();
             const response = await authenticatedFetch(
-                `https://office-time-tracking-zfzf.vercel.app/api/auth/session-status?deviceId=${encodeURIComponent(deviceId)}`
+                `https://trackeradminweb-psi.vercel.app/api/auth/session-status?deviceId=${encodeURIComponent(deviceId)}`
             );
             // 404 is ignored for backward compatibility if backend route is not deployed yet.
             if (!response.ok && response.status !== 401 && response.status !== 404) {
@@ -962,15 +962,16 @@ ipcMain.handle('auth:login', async (_event, { email, password } = {}) => {
             throw new Error('A device ID is required to log in');
         }
 
-        const loginUrl = 'https://office-time-tracking-zfzf.vercel.app/api/auth/login';
-        logger.info(`Sending login request to ${loginUrl} with deviceId in body and x-device-id header.`);
+        const loginUrl = 'https://trackeradminweb-psi.vercel.app/api/auth/login';
+        const loginHeaders = {
+            'Content-Type': 'application/json',
+            'x-device-id': deviceId,
+            'x-tracker-version': app.getVersion()
+        };
+        logger.info(`Sending login request to ${loginUrl}. Outgoing headers: ${JSON.stringify(loginHeaders)}`);
         const response = await fetch(loginUrl, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'x-device-id': deviceId,
-                'x-tracker-version': app.getVersion()
-            },
+            headers: loginHeaders,
             body: JSON.stringify({ email, password, deviceId })
         });
 
@@ -1117,7 +1118,7 @@ ipcMain.handle('api:check-pending-updates', async (event) => {
 
     try {
         const userId = currentUser.id || currentUser._id || currentUser.userId;
-        const response = await authenticatedFetch(`https://office-time-tracking-zfzf.vercel.app/api/monitor/pending-updates?userId=${userId}`);
+        const response = await authenticatedFetch(`https://trackeradminweb-psi.vercel.app/api/monitor/pending-updates?userId=${userId}`);
         const data = await response.json();
 
         if (data.success && data.data.pendingUpdates && data.data.pendingUpdates.length > 0) {
@@ -1146,7 +1147,7 @@ ipcMain.handle('api:get-all-projects', async (event) => {
 
     try {
         const userId = currentUser.id || currentUser._id || currentUser.userId;
-        const response = await authenticatedFetch(`https://office-time-tracking-zfzf.vercel.app/api/monitor/pending-updates?userId=${userId}`);
+        const response = await authenticatedFetch(`https://trackeradminweb-psi.vercel.app/api/monitor/pending-updates?userId=${userId}`);
         const data = await response.json();
 
         if (data.success && data.allProject) {
@@ -1183,7 +1184,7 @@ ipcMain.handle('api:submit-pending-updates', async (event, payload) => {
 
         logger.info(`Submitting project updates for session: ${payload._id}`);
 
-        const response = await authenticatedFetch('https://office-time-tracking-zfzf.vercel.app/api/monitor/update-projects', {
+        const response = await authenticatedFetch('https://trackeradminweb-psi.vercel.app/api/monitor/update-projects', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(submitPayload)
@@ -1340,7 +1341,7 @@ ipcMain.handle('get-app-version', () => {
 
 ipcMain.handle('api:get-pending-updates', async (event, userId) => {
     try {
-        const response = await authenticatedFetch(`https://office-time-tracking-zfzf.vercel.app/api/monitor/pending-updates?userId=${userId}`);
+        const response = await authenticatedFetch(`https://trackeradminweb-psi.vercel.app/api/monitor/pending-updates?userId=${userId}`);
         if (!response.ok) throw new Error(`API Error: ${response.status}`);
         const result = await response.json();
         // Return the whole data object if pendingUpdate is true
@@ -1357,7 +1358,7 @@ ipcMain.handle('api:get-pending-updates', async (event, userId) => {
 
 ipcMain.handle('api:submit-project-updates', async (event, payload) => {
     try {
-        const response = await authenticatedFetch('https://office-time-tracking-zfzf.vercel.app/api/monitor/update-projects', {
+        const response = await authenticatedFetch('https://trackeradminweb-psi.vercel.app/api/monitor/update-projects', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
