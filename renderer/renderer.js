@@ -137,9 +137,10 @@ window.electronAPI.onMonitoringState((isRunning, reason) => {
 
 // Auto-break handling
 window.electronAPI.onMonitoringStateAuto((autoState) => {
-    if (autoState === 'AUTO_BREAK' && controller.state === 'ACTIVE') {
+    if (autoState === 'AUTO_BREAK') {
         controller.state = 'AUTO_BREAK';
         controller.syncSession().then(() => controller.notifyUI());
+        if (typeof updateStateUI === 'function') updateStateUI('AUTO_BREAK');
         if (breakModal) breakModal.classList.add('active');
     }
 });

@@ -50,7 +50,7 @@ function getLocalIP() {
  */
 function getWiFiSSID() {
     return new Promise((resolve) => {
-        exec('netsh wlan show interfaces', (error, stdout, stderr) => {
+        exec('netsh wlan show interfaces', { timeout: 5000 }, (error, stdout, stderr) => {
             if (error || stderr) {
                 return resolve('N/A');
             }
@@ -73,14 +73,18 @@ function getWiFiSSID() {
  * Gets the public IP address using an external API.
  */
 async function getPublicIP() {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
     try {
-        const response = await fetch('https://api.ipify.org?format=json');
+        const response = await fetch('https://api.ipify.org?format=json', { signal: controller.signal });
         if (response.ok) {
             const data = await response.json();
             return data.ip;
         }
     } catch (err) {
-        // Silent fail for public IP if offline
+        // Silent fail for public IP if offline or timed out
+    } finally {
+        clearTimeout(timer);
     }
     return 'N/A';
 }

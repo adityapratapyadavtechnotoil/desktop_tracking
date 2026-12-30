@@ -120,7 +120,23 @@ async function uploadToCloudinary(filePath, userId) {
             .toBuffer();
 
         return new Promise((resolve, reject) => {
-            const uploadStream = cloudinary.uploader.upload_stream(
+            let settled = false;
+            const timeoutMs = 45000;
+            let uploadStream = null;
+
+            const timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                logger.error(`Cloudinary upload timed out after ${timeoutMs}ms.`);
+                try {
+                    if (uploadStream && typeof uploadStream.destroy === 'function') {
+                        uploadStream.destroy(new Error('Cloudinary upload timeout'));
+                    }
+                } catch (e) { }
+                reject(new Error(`Cloudinary upload timed out after ${timeoutMs}ms`));
+            }, timeoutMs);
+
+            uploadStream = cloudinary.uploader.upload_stream(
                 {
                     folder: folder,
                     public_id: fileName,
@@ -128,6 +144,10 @@ async function uploadToCloudinary(filePath, userId) {
                     tags: ['tracker_screenshot', `user_${userId}`]
                 },
                 async (error, result) => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+
                     if (error) {
                         logger.error(`Cloudinary upload failed: ${error.message}`);
                         return reject(error);
@@ -156,6 +176,14 @@ async function uploadToCloudinary(filePath, userId) {
                     resolve(responseData);
                 }
             );
+
+            uploadStream.on('error', (streamErr) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                logger.error(`Cloudinary stream error: ${streamErr.message}`);
+                reject(streamErr);
+            });
 
             uploadStream.end(compressedBuffer);
         });

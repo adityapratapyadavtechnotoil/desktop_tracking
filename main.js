@@ -402,6 +402,10 @@ app.whenReady().then(async () => {
         logger.info('System resumed from sleep.');
         // The midnight check will handle it if the day changed while sleeping
         checkMidnightAutoStop();
+        if (monitoringState === 'ACTIVE' && typeof scheduler.triggerImmediateCapture === 'function') {
+            logger.info('Triggering recovery monitoring capture after resume...');
+            scheduler.triggerImmediateCapture();
+        }
     });
 
     // Midnight Auto-Stop Check (Every minute)
@@ -606,40 +610,81 @@ function bringMainWindowToFront() {
     if (!mainWindow || mainWindow.isDestroyed()) return;
 
     if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     mainWindow.setAlwaysOnTop(true, 'screen-saver');
     mainWindow.show();
     if (typeof mainWindow.moveTop === 'function') mainWindow.moveTop();
     mainWindow.focus();
+    if (typeof mainWindow.flashFrame === 'function') mainWindow.flashFrame(true);
     setTimeout(() => {
         if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.setAlwaysOnTop(false);
+            mainWindow.setVisibleOnAllWorkspaces(false);
         }
     }, 2000);
 }
 
+let activeIdleNotification = null;
+
 function showIdleNotification() {
+    const title = 'Auto-Break Started';
+    const body = 'You have been idle for 15 minutes. Tracking has been paused.';
+    const iconPath = path.join(__dirname, 'renderer', 'icon.png');
+    const rawIcon = fs.existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : null;
+    const icon = rawIcon && !rawIcon.isEmpty() ? rawIcon : undefined;
+
+    const showTrayFallback = (reason) => {
+        if (process.platform === 'win32' && tray && typeof tray.displayBalloon === 'function') {
+            try {
+                logger.warn(`Falling back to tray balloon notification (${reason}).`);
+                tray.displayBalloon({
+                    title,
+                    content: body,
+                    icon: icon || undefined
+                });
+            } catch (balloonErr) {
+                logger.error(`Tray balloon fallback failed: ${balloonErr.message}`);
+            }
+        }
+    };
+
     if (!Notification.isSupported()) {
         logger.warn('Desktop notifications are not supported on this system.');
+        showTrayFallback('Notification.isSupported() returned false');
         return;
     }
 
     try {
-        const iconPath = path.join(__dirname, 'renderer', 'icon.png');
-        const icon = fs.existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : undefined;
-        const notification = new Notification({
-            title: 'Auto-Break Started',
-            body: 'You have been idle for 15 minutes. Tracking has been paused.',
-            icon
+        // Keep a module-level reference so V8 does not garbage-collect the toast before Windows shows it
+        activeIdleNotification = new Notification({
+            title,
+            body,
+            icon,
+            silent: false
         });
 
-        notification.on('click', () => {
+        activeIdleNotification.on('show', () => {
+            logger.info('Idle desktop notification shown by OS.');
+        });
+
+        activeIdleNotification.on('failed', (_event, error) => {
+            logger.error(`Idle desktop notification failed on OS: ${error}`);
+            showTrayFallback(`OS failed: ${error}`);
+        });
+
+        activeIdleNotification.on('click', () => {
             bringMainWindowToFront();
         });
 
-        notification.show();
-        logger.info('Idle desktop notification displayed.');
+        activeIdleNotification.on('close', () => {
+            activeIdleNotification = null;
+        });
+
+        activeIdleNotification.show();
+        logger.info('Idle desktop notification show() called.');
     } catch (err) {
         logger.error(`Failed to show idle desktop notification: ${err.message}`);
+        showTrayFallback(err.message);
     }
 }
 
@@ -1109,6 +1154,23 @@ async function authenticatedFetch(url, options = {}) {
     return response;
 }
 
+const PENDING_UPDATE_MAX_AGE_DAYS = 0; // 0 = expire all previous days' pending updates (only today)
+
+function filterRecentPendingUpdates(pendingUpdates = []) {
+    const cutoff = new Date();
+    cutoff.setHours(0, 0, 0, 0);
+    cutoff.setDate(cutoff.getDate() - PENDING_UPDATE_MAX_AGE_DAYS);
+    const cutoffMs = cutoff.getTime();
+
+    return pendingUpdates.filter((item) => {
+        if (!item || !item.date) return false;
+        const itemDate = new Date(item.date);
+        if (Number.isNaN(itemDate.getTime())) return false;
+        itemDate.setHours(0, 0, 0, 0);
+        return itemDate.getTime() >= cutoffMs;
+    });
+}
+
 // API: Check for pending project updates
 ipcMain.handle('api:check-pending-updates', async (event) => {
     if (!currentUser) {
@@ -1122,12 +1184,25 @@ ipcMain.handle('api:check-pending-updates', async (event) => {
         const data = await response.json();
 
         if (data.success && data.data.pendingUpdates && data.data.pendingUpdates.length > 0) {
-            logger.info(`Pending updates found: ${data.data.pendingUpdates.length} records`);
-            return {
-                success: true,
-                hasPending: true,
-                data: data.data
-            };
+            const totalCount = data.data.pendingUpdates.length;
+            const recentUpdates = filterRecentPendingUpdates(data.data.pendingUpdates);
+            const expiredCount = totalCount - recentUpdates.length;
+
+            if (expiredCount > 0) {
+                logger.info(`Pending updates: Expired/ignored ${expiredCount} record(s) older than ${PENDING_UPDATE_MAX_AGE_DAYS} days.`);
+            }
+
+            if (recentUpdates.length > 0) {
+                logger.info(`Pending updates found: ${recentUpdates.length} recent record(s)`);
+                return {
+                    success: true,
+                    hasPending: true,
+                    data: {
+                        ...data.data,
+                        pendingUpdates: recentUpdates
+                    }
+                };
+            }
         }
 
         logger.info('No pending updates found');
