@@ -91,7 +91,8 @@ if (stopBtn) stopBtn.addEventListener('click', () => controller.stop());
 if (logoutBtn) {
     logoutBtn.addEventListener('click', () => {
         if (controller.state !== 'IDLE') {
-            alert("Please stop monitoring before logging out.");
+            // Open Project Work Update form, save to MongoDB, stop monitoring, then sign out
+            controller.stop({ logoutAfterStop: true });
             return;
         }
         if (confirm("Are you sure you want to logout?")) {

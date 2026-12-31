@@ -75,7 +75,7 @@ class StopMonitoringModal {
         this.overlay.appendChild(modal);
         document.body.appendChild(this.overlay);
 
-        this.overlay.querySelector('#p-modal-cancel').onclick = () => this.hide();
+        this.overlay.querySelector('#p-modal-cancel').onclick = () => this.hide(true);
         this.overlay.querySelector('#p-modal-submit').onclick = () => this.handleSubmit();
         this.overlay.querySelector('#p-modal-skip').onclick = () => this.handleSkip();
     }
@@ -85,11 +85,16 @@ class StopMonitoringModal {
         this.onSkip = options.onSkip;
         this.onSubmit = options.onSubmit;
 
-        // Update Title
+        // Update Title & Submit button label
         const titleEl = this.overlay.querySelector('#modal-title');
         titleEl.innerText = options.title || "Project Work Update";
 
-        // Handle Mandatory state (hide cancel button)
+        const submitBtn = this.overlay.querySelector('#p-modal-submit');
+        if (submitBtn) {
+            submitBtn.innerText = options.submitText || "Submit & Stop";
+        }
+
+        // Handle Mandatory / Skip / Cancel button visibility
         const cancelBtn = this.overlay.querySelector('#p-modal-cancel');
         const skipBtn = this.overlay.querySelector('#p-modal-skip');
         const buttonRow = this.overlay.querySelector('#p-modal-button-row');
@@ -100,7 +105,7 @@ class StopMonitoringModal {
             if (buttonRow) buttonRow.style.display = 'none';
         } else {
             cancelBtn.style.display = 'block';
-            skipBtn.style.display = 'block';
+            skipBtn.style.display = options.allowSkip === false ? 'none' : 'block';
             if (buttonRow) buttonRow.style.display = 'flex';
         }
 
@@ -118,9 +123,9 @@ class StopMonitoringModal {
         this.overlay.style.display = 'flex';
     }
 
-    hide() {
+    hide(triggerCancel = false) {
         this.overlay.style.display = 'none';
-        if (this.onCancel) this.onCancel();
+        if (triggerCancel && this.onCancel) this.onCancel();
     }
 
     showError(msg) {
@@ -140,9 +145,14 @@ class StopMonitoringModal {
 
         this.cards.forEach(card => {
             const data = card.getData();
-            // Data is collected but no longer blocks submission
             projectData.push(data);
         });
+
+        const hasAnyUpdate = projectData.some(p => p && typeof p.update === 'string' && p.update.trim().length > 0);
+        if (!hasAnyUpdate) {
+            this.showError("Please enter a work update for at least one project before submitting.");
+            return;
+        }
 
         if (this.onSubmit) {
             this.onSubmit(projectData);

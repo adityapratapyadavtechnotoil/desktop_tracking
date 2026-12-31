@@ -57,7 +57,8 @@ class ProjectUpdateCard {
 
     getData() {
         const updateText = this.element.querySelector('.project-update-text').value.trim();
-        const hours = parseFloat(this.element.querySelector('.project-hours').value);
+        const rawHours = parseFloat(this.element.querySelector('.project-hours').value);
+        const hours = Number.isFinite(rawHours) ? rawHours : 0;
 
         return {
             projectId: this.project.id,

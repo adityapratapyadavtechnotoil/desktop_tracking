@@ -120,8 +120,14 @@ class MonitoringController {
         }
     }
 
-    async stop() {
-        if (this.state === MonitoringState.IDLE) return;
+    async stop(options = {}) {
+        const logoutAfterStop = Boolean(options && options.logoutAfterStop);
+        if (this.state === MonitoringState.IDLE) {
+            if (logoutAfterStop) {
+                window.electronAPI.logout();
+            }
+            return;
+        }
 
         try {
             // Fetch all projects for the stop modal
@@ -133,40 +139,46 @@ class MonitoringController {
                 projects = projectsResult.projects;
             } else if (this.assignedProjects && this.assignedProjects.length > 0) {
                 projects = this.assignedProjects;
+            } else {
+                // Ensure the work update form still appears even if no projects were returned
+                projects = [{ id: 'other', name: 'OTHER' }];
             }
 
-            if (projects.length > 0) {
-                // Show stop modal with projects
-                window.StopMonitoringModal.show(projects, {
-                    title: "Project Work Update",
-                    isMandatory: false,
-                    onSubmit: (projectData) => this.submitStopWithProjects(projectData),
-                    onSkip: () => this.performStopWithoutUpdate(),
-                    onCancel: () => { /* Just abort the stop request, do nothing */ }
-                });
-                return;
-            }
-
-            // If no projects, just stop
-            await window.electronAPI.stopMonitoring();
-            this.performStop();
+            // Show stop modal with work update form
+            window.StopMonitoringModal.show(projects, {
+                title: logoutAfterStop ? "Project Work Update (Sign Out)" : "Project Work Update",
+                submitText: logoutAfterStop ? "Submit, Stop & Sign Out" : "Submit & Stop",
+                isMandatory: false,
+                allowSkip: false,
+                onSubmit: (projectData) => this.submitStopWithProjects(projectData, logoutAfterStop),
+                onSkip: () => this.performStopWithoutUpdate(),
+                onCancel: () => { /* Abort stop/logout and keep current session running */ }
+            });
         } catch (error) {
             console.error("Failed to stop monitoring:", error);
-            // Fallback: stop without modal
-            window.electronAPI.stopMonitoring();
+            // Fallback: stop without modal only on unexpected error
+            await window.electronAPI.stopMonitoring();
             this.performStop();
+            if (logoutAfterStop) {
+                window.electronAPI.logout();
+            }
         }
     }
 
-    async submitStopWithProjects(projectData) {
+    async submitStopWithProjects(projectData, logoutAfterStop = false) {
         try {
             // Hide modal first
             window.StopMonitoringModal.hide();
 
-            // For manual stop, submit projects to employee-monitor API via stopMonitoring
+            // Submit projects to employee-monitor API via stopMonitoring (saves to MongoDB)
             await window.electronAPI.stopMonitoring(projectData);
             this.performStop();
-            alert("Monitoring stopped and updates submitted successfully.");
+
+            if (logoutAfterStop) {
+                window.electronAPI.logout();
+            } else {
+                alert("Monitoring stopped and updates submitted successfully.");
+            }
         } catch (error) {
             console.error("Failed to stop monitoring with updates:", error);
             alert(`Error: ${error.message}`);
